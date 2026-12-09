@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -866,7 +866,29 @@ scheduler = AsyncIOScheduler(timezone=JST)
 
 
 async def post_init(application: Application) -> None:
-    """Arranca APScheduler y envía notificación de arranque."""
+    """Registra los comandos en Telegram, arranca APScheduler y envía notificación de arranque."""
+    commands = [
+        BotCommand("p", "Evalúa precio, EUR, Tax-Free y links"),
+        BotCommand("add", "Añade objetivo a la wishlist"),
+        BotCommand("comprado", "Registra compra y actualiza presupuesto"),
+        BotCommand("lista", "Pendientes y presupuesto restante"),
+        BotCommand("comprados", "Historial de artículos ya comprados"),
+        BotCommand("presupuesto", "Consulta o cambia presupuesto en EUR"),
+        BotCommand("borrar", "Elimina un artículo de la wishlist"),
+        BotCommand("hoy", "Itinerario, tiendas y avisos del día"),
+        BotCommand("tiendas", "Tiendas clave por ciudad"),
+        BotCommand("comparar", "Enlaces de comparativa en tiendas"),
+        BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
+        BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
+        BotCommand("backup", "Descarga copia de seguridad de la BD"),
+        BotCommand("help", "Muestra la ayuda del bot"),
+    ]
+    try:
+        await application.bot.set_my_commands(commands)
+        logger.info("Comandos de Telegram registrados automáticamente (%d).", len(commands))
+    except Exception as exc:
+        logger.warning("No se pudieron registrar los comandos en Telegram: %s", exc)
+
     scheduler.add_job(
         daily_morning_alert,
         trigger=CronTrigger(hour=8, minute=0, timezone=JST),
