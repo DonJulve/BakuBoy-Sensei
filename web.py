@@ -91,7 +91,7 @@ class BudgetUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(verify_auth)])
 async def index(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request, "index.html")
 
 
 @app.get("/api/dashboard", dependencies=[Depends(verify_auth)])
