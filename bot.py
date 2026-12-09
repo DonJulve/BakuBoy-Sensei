@@ -14,7 +14,15 @@ from urllib.parse import quote_plus
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -868,6 +876,7 @@ scheduler = AsyncIOScheduler(timezone=JST)
 async def post_init(application: Application) -> None:
     """Registra los comandos en Telegram, arranca APScheduler y envía notificación de arranque."""
     commands = [
+        BotCommand("start", "Inicia el bot y muestra la ayuda"),
         BotCommand("p", "Evalúa precio, EUR, Tax-Free y links"),
         BotCommand("add", "Añade objetivo a la wishlist"),
         BotCommand("comprado", "Registra compra y actualiza presupuesto"),
@@ -884,7 +893,12 @@ async def post_init(application: Application) -> None:
         BotCommand("help", "Muestra la ayuda del bot"),
     ]
     try:
-        await application.bot.set_my_commands(commands)
+        await application.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+        await application.bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+        if ALLOWED_USER_ID:
+            await application.bot.set_my_commands(
+                commands, scope=BotCommandScopeChat(chat_id=ALLOWED_USER_ID)
+            )
         logger.info("Comandos de Telegram registrados automáticamente (%d).", len(commands))
     except Exception as exc:
         logger.warning("No se pudieron registrar los comandos en Telegram: %s", exc)
