@@ -624,6 +624,9 @@
           </div>
           <div id="batch-extra-list" style="display:grid; gap:0.45rem;"></div>
         </div>
+        <div id="batch-taxfree-summary" class="eval-box muted" style="margin-top:0.2rem; padding:0.6rem 0.75rem; font-size:0.84rem;">
+          Selecciona artículos o añade extras para calcular el total y el Tax-Free.
+        </div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-outline" onclick="closeBatchModal()">Cancelar</button>
@@ -1005,15 +1008,48 @@
       const wList = document.getElementById("batch-wishlist-list");
       wList.innerHTML = pending.length ? pending.map(i => `
         <div style="display:flex; align-items:center; gap:0.5rem; background:#0f172a; padding:0.35rem 0.55rem; border-radius:8px; border:1px solid var(--border);">
-          <input type="checkbox" class="batch-w-check" data-id="${i.id}" style="flex:none; min-width:auto; width:16px; height:16px; accent-color:var(--green);" />
+          <input type="checkbox" class="batch-w-check" data-id="${i.id}" onchange="updateBatchSummary()" style="flex:none; min-width:auto; width:16px; height:16px; accent-color:var(--green);" />
           <span style="flex:1; font-size:0.84rem;">#${i.id} [${i.category}] <strong>${i.name}</strong></span>
-          <input type="number" class="batch-w-price" data-id="${i.id}" value="${i.max_price_jpy}" min="1" style="flex:0 0 95px; min-width:95px; padding:0.28rem 0.45rem; font-size:0.82rem;" />
+          <input type="number" class="batch-w-price" data-id="${i.id}" value="${i.max_price_jpy}" min="1" oninput="updateBatchSummary()" style="flex:0 0 95px; min-width:95px; padding:0.28rem 0.45rem; font-size:0.82rem;" />
         </div>
       `).join("") : `<div class="muted" style="font-size:0.83rem;">No hay artículos pendientes en wishlist.</div>`;
 
       document.getElementById("batch-extra-list").innerHTML = "";
       if (!pending.length) addBatchExtraRow();
+      updateBatchSummary();
       document.getElementById("batch-modal-backdrop").classList.add("open");
+    }
+
+    function updateBatchSummary() {
+      let total = 0;
+      let count = 0;
+      document.querySelectorAll(".batch-w-check:checked").forEach(chk => {
+        const id = Number(chk.dataset.id);
+        const price = Number(document.querySelector(`.batch-w-price[data-id="${id}"]`)?.value || 0);
+        if (price > 0) { total += price; count++; }
+      });
+      document.querySelectorAll(".batch-extra-row").forEach(row => {
+        const name = row.querySelector(".bx-name").value.trim();
+        const price = Number(row.querySelector(".bx-price").value || 0);
+        if (name && price > 0) { total += price; count++; }
+      });
+
+      const box = document.getElementById("batch-taxfree-summary");
+      if (!count || total <= 0) {
+        box.innerHTML = "Selecciona artículos o añade extras para calcular el total y el Tax-Free.";
+        return;
+      }
+      const rate = appData?.fx?.rate || 0;
+      const eur = (total * rate).toFixed(2);
+      const minTf = appData?.tax_free_min_jpy || 5500;
+      if (total >= minTf) {
+        const net = Math.round(total / 1.1);
+        const refund = total - net;
+        box.innerHTML = `<strong style="color:var(--green);">[Tax-Free OK]</strong> ${count} art. · Total en caja: <strong>${fmtJpy(total)}</strong> (${eur} €)<br/>Reembolso aeropuerto (~10%): ~<strong>${fmtJpy(refund)}</strong> (~${(refund * rate).toFixed(2)} €) → Neto: ~<strong>${fmtJpy(net)}</strong> (~${(net * rate).toFixed(2)} €)`;
+      } else {
+        const missing = minTf - total;
+        box.innerHTML = `${count} art. · Total en caja: <strong>${fmtJpy(total)}</strong> (${eur} €) · Faltan <strong>${fmtJpy(missing)}</strong> para llegar a ${fmtJpy(minTf)} (Tax-Free).`;
+      }
     }
 
     function addBatchExtraRow() {
@@ -1033,9 +1069,9 @@
           <option value="Suelto">Suelto</option>
           <option value="Junk">Junk</option>
         </select>
-        <input class="bx-name" placeholder="Nombre del artículo" style="flex:1; min-width:130px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
-        <input class="bx-price" type="number" min="1" placeholder="¥" style="flex:0 0 85px; min-width:80px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
-        <button type="button" class="btn-sm btn-red" onclick="this.parentElement.remove()">✕</button>
+        <input class="bx-name" placeholder="Nombre del artículo" oninput="updateBatchSummary()" style="flex:1; min-width:130px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <input class="bx-price" type="number" min="1" placeholder="¥" oninput="updateBatchSummary()" style="flex:0 0 85px; min-width:80px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <button type="button" class="btn-sm btn-red" onclick="this.parentElement.remove(); updateBatchSummary();">✕</button>
       `;
       document.getElementById("batch-extra-list").appendChild(row);
     }

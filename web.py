@@ -447,6 +447,13 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
         for rid, cat, name, jpy, eur in recorded:
             lines.append(f"• `#{rid}` [{cat}] *{name}* — {format_jpy(jpy)} ({eur:.2f} €)")
         lines.append(f"\n*Total lote:* {format_jpy(total_jpy)} (*{total_eur:.2f} €*)")
+        if total_jpy >= TAX_FREE_MIN_JPY:
+            net_jpy = int(round(total_jpy / 1.10))
+            refund_jpy = total_jpy - net_jpy
+            refund_eur = round(refund_jpy * rate, 2)
+            lines.append(
+                f"*Tax-Free (>= 5.500 ¥):* Elegible -> reembolso aeropuerto ~*{format_jpy(refund_jpy)}* (~*{refund_eur:.2f} €*)"
+            )
         lines.append(f"*Restante:* *{budget['remaining_eur']:.2f} €*")
         if warning:
             lines.append(f"*{warning}*")
