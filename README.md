@@ -112,13 +112,13 @@ Rellena `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_ID`, `BUDGET_EUR`, `WEB_PORT` (por d
 
 ### 4. Construir y levantar los servicios
 ```bash
-docker compose up -d --build
+docker-compose up -d --build
 ```
 
 ### 5. Verificar funcionamiento
 ```bash
-docker compose ps
-docker compose logs -f
+docker-compose ps
+docker-compose logs -f
 ```
 - **Telegram:** envía `/start` a tu bot.
 - **Web Dashboard:** abre `http://<IP-DE-TU-RASPBERRY>:8080` en el navegador.
@@ -126,11 +126,11 @@ docker compose logs -f
 ---
 
 ## Mantenimiento
-- **Reiniciar:** `docker compose restart`
+- **Reiniciar:** `docker-compose restart`
 - **Actualizar desde GitHub:**
   ```bash
   cd BakuBoy-Sensei
   git pull
-  docker compose up -d --build
+  docker-compose up -d --build
   ```
 - **Backup manual:** `cp BakuBoy-Sensei/data/hunter.db ~/hunter_backup_$(date +%F).db` (o usa `/backup` en Telegram).
