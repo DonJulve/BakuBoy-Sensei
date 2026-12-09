@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Japan Collector Hunter — Dashboard</title>
+  <title>BakuBoy-Sensei — Dashboard</title>
   <link rel="icon" type="image/jpeg" href="/static/icon.jpg" />
   <link rel="apple-touch-icon" href="/static/icon.jpg" />
   <style>
@@ -19,52 +20,144 @@
       --yellow: #eab308;
       --red: #ef4444;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
-      margin: 0; font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.5;
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
     }
+
     header {
-      background: #020617; border-bottom: 1px solid var(--border);
-      padding: 1rem 1.5rem; display: flex; flex-wrap: wrap;
-      justify-content: space-between; align-items: center; gap: 1rem;
+      background: #020617;
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
     }
-    header h1 { margin: 0; font-size: 1.25rem; }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+    }
+
     .badge {
-      background: #0f172a; border: 1px solid var(--border);
-      padding: 0.35rem 0.7rem; border-radius: 999px; font-size: 0.85rem; color: var(--accent);
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 0.35rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      color: var(--accent);
     }
-    main { max-width: 1150px; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1.25rem; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+
+    main {
+      max-width: 1150px;
+      margin: 0 auto;
+      padding: 1.25rem;
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.25rem;
+    }
+
     .card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 1.15rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.15rem;
     }
-    .card h2 { margin-top: 0; font-size: 1.05rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+
+    .card h2 {
+      margin-top: 0;
+      font-size: 1.05rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.5rem;
+    }
+
     .progress-bar {
-      width: 100%; height: 12px; background: #0f172a; border-radius: 999px; overflow: hidden; margin: 0.6rem 0;
+      width: 100%;
+      height: 12px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 0.6rem 0;
     }
-    .progress-fill { height: 100%; background: var(--green); transition: width 0.3s; }
-    .stats-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.92rem; }
-    form.inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.8rem; }
-    input, select, button {
-      background: #0f172a; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.9rem;
+
+    .progress-fill {
+      height: 100%;
+      background: var(--green);
+      transition: width 0.3s;
+    }
+
+    .stats-row {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      font-size: 0.92rem;
+    }
+
+    form.inline-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.8rem;
+    }
+
+    input,
+    select,
+    button {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.75rem;
+      font-size: 0.9rem;
       transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s, background-color 0.15s;
     }
-    input, select { flex: 1; min-width: 120px; }
-    input:focus, select:focus {
-      outline: none; border-color: var(--accent);
+
+    input,
+    select {
+      flex: 1;
+      min-width: 120px;
+    }
+
+    input:focus,
+    select:focus {
+      outline: none;
+      border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
     }
-    input::placeholder { color: var(--muted); opacity: 0.75; }
+
+    input::placeholder {
+      color: var(--muted);
+      opacity: 0.75;
+    }
+
     /* Ocultar flechas nativas blancas en inputs numéricos */
     input[type="number"]::-webkit-inner-spin-button,
     input[type="number"]::-webkit-outer-spin-button {
       -webkit-appearance: none;
       margin: 0;
     }
-    input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+
+    input[type="number"] {
+      -moz-appearance: textfield;
+      appearance: textfield;
+    }
+
     /* Estilo oscuro personalizado para select */
     select {
       -webkit-appearance: none;
@@ -77,74 +170,225 @@
       background-position: right 0.65rem center;
       background-size: 1rem;
     }
-    select option { background: #0f172a; color: var(--text); }
-    button { cursor: pointer; background: var(--accent); color: #020617; font-weight: 600; border: none; }
-    button:hover { opacity: 0.9; }
-    button.btn-sm { padding: 0.3rem 0.55rem; font-size: 0.8rem; }
-    button.btn-green { background: var(--green); color: #020617; }
-    button.btn-red { background: var(--red); color: #fff; }
-    button.btn-outline { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-    button.btn-outline:hover { background: rgba(56, 189, 248, 0.12); opacity: 1; }
-    tbody tr:hover { background: rgba(15, 23, 42, 0.5); }
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: #0f172a; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: #475569; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 0.55rem 0.4rem; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .muted { color: var(--muted); font-size: 0.85rem; }
-    .eval-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem; margin-top: 0.6rem; }
-    .tabs { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+
+    select option {
+      background: #0f172a;
+      color: var(--text);
+    }
+
+    button {
+      cursor: pointer;
+      background: var(--accent);
+      color: #020617;
+      font-weight: 600;
+      border: none;
+    }
+
+    button:hover {
+      opacity: 0.9;
+    }
+
+    button.btn-sm {
+      padding: 0.3rem 0.55rem;
+      font-size: 0.8rem;
+    }
+
+    button.btn-green {
+      background: var(--green);
+      color: #020617;
+    }
+
+    button.btn-red {
+      background: var(--red);
+      color: #fff;
+    }
+
+    button.btn-outline {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+
+    button.btn-outline:hover {
+      background: rgba(56, 189, 248, 0.12);
+      opacity: 1;
+    }
+
+    tbody tr:hover {
+      background: rgba(15, 23, 42, 0.5);
+    }
+
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 0.55rem 0.4rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .muted {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .eval-box {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.8rem;
+      margin-top: 0.6rem;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+      flex-wrap: wrap;
+    }
 
     /* Toast notifications */
     #toast-container {
-      position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 1000;
-      display: flex; flex-direction: column; gap: 0.5rem; max-width: 340px;
+      position: fixed;
+      bottom: 1.25rem;
+      right: 1.25rem;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      max-width: 340px;
     }
+
     .toast {
-      background: var(--card); color: var(--text);
-      border: 1px solid var(--border); border-left: 4px solid var(--accent);
-      border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.9rem;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      padding: 0.75rem 1rem;
+      font-size: 0.9rem;
       box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
       animation: toast-in 0.2s ease-out;
     }
-    .toast.success { border-left-color: var(--green); }
-    .toast.error { border-left-color: var(--red); }
+
+    .toast.success {
+      border-left-color: var(--green);
+    }
+
+    .toast.error {
+      border-left-color: var(--red);
+    }
+
     @keyframes toast-in {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
     }
 
     /* Dark modal (reemplaza prompt / confirm nativos) */
     .modal-backdrop {
-      position: fixed; inset: 0; z-index: 999;
-      background: rgba(2, 6, 23, 0.75); backdrop-filter: blur(3px);
-      display: none; align-items: center; justify-content: center; padding: 1rem;
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: rgba(2, 6, 23, 0.75);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
     }
-    .modal-backdrop.open { display: flex; }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
     .modal-box {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 1.25rem; width: 100%; max-width: 380px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      width: 100%;
+      max-width: 380px;
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
     }
-    .modal-box h3 { margin: 0 0 0.5rem; font-size: 1rem; }
-    .modal-box p { margin: 0 0 0.9rem; color: var(--muted); font-size: 0.9rem; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+
+    .modal-box h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1rem;
+    }
+
+    .modal-box p {
+      margin: 0 0 0.9rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      margin-top: 1rem;
+    }
   </style>
 </head>
+
 <body>
   <header>
     <div style="display:flex; align-items:center; gap:0.75rem;">
-      <img src="/static/icon.jpg" alt="Icono" style="width:36px; height:36px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
-      <h1>Japan Collector Hunter — Dashboard</h1>
+      <img src="/static/icon.jpg" alt="Icono"
+        style="width:36px; height:36px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
+      <h1>BakuBoy-Sensei — Dashboard</h1>
     </div>
     <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
       <span id="fx-badge" class="badge">Cargando FX...</span>
       <button class="btn-outline" onclick="notifyToday()">Itinerario hoy al Bot</button>
       <button class="btn-outline" onclick="notifyBalance()">Balance compras al Bot</button>
+      <button class="btn-outline" onclick="downloadExcel()">Excel (.xlsx)</button>
+      <button class="btn-outline" onclick="downloadBackup()">Backup (.db)</button>
+      <button class="btn-outline" onclick="document.getElementById('restore-file').click()">Restaurar (.db)</button>
+      <input id="restore-file" type="file" accept=".db,.sqlite,.sqlite3" style="display:none;" onchange="handleRestoreFile(this)" />
     </div>
   </header>
 
@@ -157,8 +401,11 @@
           <span>Gastado: <strong id="spent-eur">0 €</strong> (<span id="spent-jpy">0 ¥</span>)</span>
           <span>Restante: <strong id="rem-eur">0 €</strong> / <span id="budget-eur">0 €</span></span>
         </div>
-        <div class="progress-bar"><div id="budget-fill" class="progress-fill" style="width:0%"></div></div>
-        <div class="muted" id="bought-count" style="margin-bottom:0.6rem;">0 artículos comprados</div>
+        <div class="progress-bar">
+          <div id="budget-fill" class="progress-fill" style="width:0%"></div>
+        </div>
+        <div class="muted" id="bought-count" style="margin-bottom:0.45rem;">0 artículos comprados</div>
+        <div id="cat-breakdown" class="muted" style="margin-bottom:0.65rem; display:flex; flex-wrap:wrap; gap:0.4rem;"></div>
         <form class="inline-form" style="margin-bottom:0;" onsubmit="updateBudget(event)">
           <input id="new-budget" type="number" step="0.01" min="1" placeholder="Nuevo presupuesto (EUR)" required />
           <button type="submit" class="btn-outline">Cambiar presupuesto</button>
@@ -174,12 +421,25 @@
           <button type="submit">Evaluar</button>
         </form>
         <div id="eval-result" class="eval-box muted">Introduce un artículo y su precio en yenes.</div>
+        <div style="display:grid; gap:0.5rem; margin-top:0.65rem;">
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <input id="eur-conv" type="number" step="0.01" min="0" placeholder="EUR → JPY (ej. 50 €)" oninput="convertEurToJpy()" style="flex:1; min-width:140px;" />
+            <span id="eur-conv-res" class="muted" style="min-width:120px;">≈ 0 ¥</span>
+          </div>
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <input id="tf-cart" placeholder="Carrito Tax-Free (ej. 1800 + 2200 + 1600)" oninput="calcTaxFreeCart()" style="flex:1; min-width:180px;" />
+          </div>
+          <div id="tf-cart-res" class="muted" style="font-size:0.83rem;">Suma varios artículos en tienda para comprobar el mínimo de 5.500 ¥ (reembolso aeropuerto).</div>
+        </div>
       </section>
     </div>
 
     <!-- Wishlist -->
     <section class="card">
-      <h2>Wishlist Pendiente</h2>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.85rem;">
+        <h2 style="border:none; padding:0; margin:0;">Wishlist Pendiente</h2>
+        <input id="wishlist-search" placeholder="Filtrar wishlist..." oninput="renderAll()" style="flex:0 1 220px; padding:0.35rem 0.65rem; font-size:0.84rem;" />
+      </div>
       <form class="inline-form" onsubmit="addWishlist(event)">
         <select id="add-cat">
           <option value="BakuTech">BakuTech</option>
@@ -201,7 +461,13 @@
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Cat.</th><th>Estado</th><th>Artículo</th><th>Máx (¥ / €)</th><th>Mercado</th><th>Acciones</th>
+              <th>ID</th>
+              <th>Cat.</th>
+              <th>Estado</th>
+              <th>Artículo</th>
+              <th>Máx (¥ / €)</th>
+              <th>Mercado</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody id="pending-tbody"></tbody>
@@ -212,10 +478,20 @@
     <div class="grid-2">
       <!-- Comprados -->
       <section class="card">
-        <h2>Historial de Compras</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.85rem;">
+          <h2 style="border:none; padding:0; margin:0;">Historial de Compras</h2>
+          <button class="btn-sm btn-red" onclick="clearPurchases()">Vaciar compras</button>
+        </div>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>ID</th><th>Artículo</th><th>Pagado</th></tr></thead>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Artículo</th>
+                <th>Pagado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
             <tbody id="bought-tbody"></tbody>
           </table>
         </div>
@@ -223,7 +499,15 @@
 
       <!-- Tiendas por ciudad -->
       <section class="card">
-        <h2>Tiendas e Itinerario</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.65rem;">
+          <h2 style="border:none; padding:0; margin:0;">Tiendas e Itinerario <span id="stores-progress" class="muted"></span></h2>
+          <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.82rem; color:var(--muted); cursor:pointer;">
+            <input id="hide-visited" type="checkbox" onchange="renderAll()" style="flex:none; min-width:auto; width:15px; height:15px; accent-color:var(--accent);" />
+            Ocultar visitadas
+          </label>
+        </div>
+        <div id="itinerary-banner" class="eval-box muted" style="margin-top:0; margin-bottom:0.7rem; padding:0.55rem 0.75rem; font-size:0.84rem;"></div>
+        <input id="store-search" placeholder="Buscar tienda o nota..." oninput="renderAll()" style="width:100%; margin-bottom:0.65rem; padding:0.4rem 0.65rem; font-size:0.85rem;" />
         <div class="tabs" id="city-tabs"></div>
         <div id="stores-list" style="max-height: 320px; overflow-y: auto;"></div>
       </section>
@@ -241,6 +525,32 @@
         <button type="button" class="btn-outline" onclick="closeModal(null)">Cancelar</button>
         <button type="button" id="modal-ok-btn" class="btn-green" onclick="submitModal()">Confirmar</button>
       </div>
+    </div>
+  </div>
+
+  <div id="edit-modal-backdrop" class="modal-backdrop" onclick="if (event.target === this) closeEditModal()">
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <h3>Editar artículo de Wishlist</h3>
+      <form onsubmit="submitEditModal(event)" style="display:grid; gap:0.65rem; margin-top:0.75rem;">
+        <select id="edit-cat">
+          <option value="BakuTech">BakuTech</option>
+          <option value="Bakugan">Bakugan</option>
+          <option value="Nintendo">Nintendo</option>
+          <option value="Otros">Otros</option>
+        </select>
+        <select id="edit-cond">
+          <option value="Cualquiera">Cualquiera</option>
+          <option value="CIB">CIB</option>
+          <option value="Suelto">Suelto</option>
+          <option value="Junk">Junk</option>
+        </select>
+        <input id="edit-name" placeholder="Nombre del artículo" required />
+        <input id="edit-max" type="number" min="1" placeholder="Máximo ¥" required />
+        <div class="modal-actions" style="margin-top:0.25rem;">
+          <button type="button" class="btn-outline" onclick="closeEditModal()">Cancelar</button>
+          <button type="submit" class="btn-green">Guardar</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -266,14 +576,23 @@
       document.getElementById("rem-eur").textContent = `${budget.remaining_eur.toFixed(2)} €`;
       document.getElementById("budget-eur").textContent = `${budget.budget_eur.toFixed(2)} €`;
       document.getElementById("bought-count").textContent = `${budget.count_bought} artículos comprados`;
+      const cats = budget.by_category || [];
+      document.getElementById("cat-breakdown").innerHTML = cats.length
+        ? cats.map(c => `<span class="badge" style="font-size:0.76rem; padding:0.2rem 0.55rem;">${c.category}: ${c.total_eur.toFixed(2)} € (${c.count})</span>`).join("")
+        : "";
 
       const pct = Math.min(100, Math.max(0, (budget.total_eur / Math.max(budget.budget_eur, 1)) * 100));
       const fill = document.getElementById("budget-fill");
       fill.style.width = `${pct}%`;
       fill.style.background = pct > 90 ? "var(--red)" : pct > 70 ? "var(--yellow)" : "var(--green)";
 
+      const wQuery = (document.getElementById("wishlist-search")?.value || "").trim().toLowerCase();
+      const filteredPending = wQuery
+        ? pending.filter(i => `${i.name} ${i.category} ${i.condition}`.toLowerCase().includes(wQuery))
+        : pending;
+
       const pBody = document.getElementById("pending-tbody");
-      pBody.innerHTML = pending.length ? pending.map(item => {
+      pBody.innerHTML = filteredPending.length ? filteredPending.map(item => {
         const eur = (item.max_price_jpy * fx.rate).toFixed(2);
         const q = encodeURIComponent(item.name);
         return `<tr>
@@ -290,6 +609,7 @@
           </td>
           <td style="white-space:nowrap;">
             <button class="btn-sm btn-green" onclick="buyItem(${item.id}, ${item.max_price_jpy})">Comprado</button>
+            <button class="btn-sm btn-outline" title="Editar" onclick="openEditModal(${item.id})">✎</button>
             <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
           </td>
         </tr>`;
@@ -301,14 +621,38 @@
           <td>#${item.id}</td>
           <td>[${item.category}] <strong>${item.name}</strong></td>
           <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
-        </tr>`).join("") : `<tr><td colspan="3" class="muted">Aún no hay compras registradas.</td></tr>`;
+          <td style="white-space:nowrap;">
+            <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
+            <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
+          </td>
+        </tr>`).join("") : `<tr><td colspan="4" class="muted">Aún no hay compras registradas.</td></tr>`;
+
+      const visitedCount = stores.filter(s => s.visited).length;
+      document.getElementById("stores-progress").textContent = `(${visitedCount} / ${stores.length} visitadas)`;
+
+      const itinerary = appData.itinerary || [];
+      const todayJst = appData.today_jst || "";
+      const currentStop = itinerary.find(st => st.start_date <= todayJst && todayJst <= st.end_date);
+      const nextStop = itinerary.find(st => st.start_date > todayJst);
+      const itBanner = document.getElementById("itinerary-banner");
+      if (currentStop) {
+        itBanner.innerHTML = `<strong style="color:var(--green);">Hoy (${todayJst}):</strong> ${currentStop.label} — ${currentStop.notes || ""}`;
+      } else if (nextStop) {
+        itBanner.innerHTML = `<strong style="color:var(--accent);">Próxima parada (${nextStop.start_date}):</strong> ${nextStop.label} — ${nextStop.notes || ""}`;
+      } else {
+        itBanner.textContent = "Itinerario finalizado.";
+      }
 
       const cities = ["Todas", ...new Set(stores.map(s => s.city))];
       document.getElementById("city-tabs").innerHTML = cities.map(c =>
         `<button class="btn-sm ${c === selectedCity ? '' : 'btn-outline'}" onclick="selectCity('${c}')">${c}</button>`
       ).join("");
 
-      const filtered = selectedCity === "Todas" ? stores : stores.filter(s => s.city === selectedCity);
+      const sQuery = (document.getElementById("store-search")?.value || "").trim().toLowerCase();
+      const hideVisited = Boolean(document.getElementById("hide-visited")?.checked);
+      let filtered = selectedCity === "Todas" ? stores : stores.filter(s => s.city === selectedCity);
+      if (hideVisited) filtered = filtered.filter(s => !s.visited);
+      if (sQuery) filtered = filtered.filter(s => `${s.name} ${s.city} ${s.notes || ""}`.toLowerCase().includes(sQuery));
       document.getElementById("stores-list").innerHTML = filtered.map(s => {
         const stColor = s.is_open_today ? "var(--green)" : "var(--red)";
         const stTag = s.is_open_today ? "ABIERTA" : "CERRADA";
@@ -317,6 +661,7 @@
         const nameStyle = s.visited ? "text-decoration: line-through; opacity: 0.65;" : "";
         const btnClass = s.visited ? "btn-sm btn-outline" : "btn-sm btn-green";
         const btnText = s.visited ? "Desmarcar" : "Marcar visitada";
+        const userNoteHtml = s.user_note ? `<div style="font-size:0.82rem; color:var(--accent); margin-top:0.2rem;">Nota: ${s.user_note}</div>` : "";
         return `
         <div style="padding:0.55rem 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem;">
           <div style="${s.visited ? 'opacity:0.75;' : ''}">
@@ -324,10 +669,16 @@
             <strong style="${nameStyle}">${s.name}</strong> <span class="muted">(${s.city} · ${s.status_today || s.hours})</span>
             — <a target="_blank" href="${mapsUrl}">Maps</a>
             <div class="muted">${s.notes || ""}</div>
+            ${userNoteHtml}
           </div>
-          <button class="${btnClass}" style="white-space:nowrap; flex-shrink:0;"
-            data-store="${encodeURIComponent(s.name)}" data-visited="${s.visited ? '1' : '0'}"
-            onclick="toggleStoreVisited(this)">${btnText}</button>
+          <div style="display:flex; gap:0.35rem; flex-shrink:0;">
+            <button class="btn-sm btn-outline" title="Nota personal"
+              data-store="${encodeURIComponent(s.name)}" data-note="${encodeURIComponent(s.user_note || '')}"
+              onclick="editStoreNote(this)">Nota</button>
+            <button class="${btnClass}" style="white-space:nowrap;"
+              data-store="${encodeURIComponent(s.name)}" data-visited="${s.visited ? '1' : '0'}"
+              onclick="toggleStoreVisited(this)">${btnText}</button>
+          </div>
         </div>`;
       }).join("");
     }
@@ -384,13 +735,81 @@
     async function deleteItem(id) {
       const ok = await openModal({
         title: "Eliminar artículo",
-        desc: `¿Seguro que quieres eliminar el artículo #${id} de tu wishlist?`,
+        desc: `¿Seguro que quieres eliminar el artículo #${id}?`,
         okText: "Eliminar",
         okClass: "btn-red"
       });
       if (!ok) return;
       await fetch(`/api/wishlist/${id}`, { method: "DELETE" });
       showToast(`Artículo #${id} eliminado.`, "info");
+      await loadDashboard();
+    }
+
+    async function unbuyItem(id) {
+      const ok = await openModal({
+        title: "Devolver a wishlist",
+        desc: `¿Quieres mover el artículo #${id} de vuelta a la wishlist pendiente?`,
+        okText: "Devolver",
+        okClass: "btn-green"
+      });
+      if (!ok) return;
+      await fetch(`/api/wishlist/${id}/unbuy`, { method: "POST" });
+      showToast(`Artículo #${id} devuelto a wishlist.`, "info");
+      await loadDashboard();
+    }
+
+    async function clearPurchases() {
+      if (!appData?.purchased?.length) {
+        showToast("No hay compras que vaciar.", "info");
+        return;
+      }
+      const ok = await openModal({
+        title: "Vaciar historial de compras",
+        desc: `Se eliminarán permanentemente ${appData.purchased.length} compras registradas. ¿Continuar?`,
+        okText: "Vaciar todo",
+        okClass: "btn-red"
+      });
+      if (!ok) return;
+      const res = await fetch("/api/purchases/clear", { method: "POST" });
+      const d = await res.json();
+      showToast(`Historial vaciado (${d.deleted || 0} eliminadas).`, "info");
+      await loadDashboard();
+    }
+
+    function downloadExcel() {
+      window.location.href = "/api/export/excel";
+      showToast("Generando Excel (.xlsx)...", "info");
+    }
+
+    function downloadBackup() {
+      window.location.href = "/api/backup";
+      showToast("Descargando backup de la base de datos...", "info");
+    }
+
+    async function handleRestoreFile(input) {
+      const file = input.files?.[0];
+      input.value = "";
+      if (!file) return;
+
+      const ok = await openModal({
+        title: "Restaurar base de datos",
+        desc: `Esto sobrescribirá la base de datos actual con "${file.name}". ¿Continuar?`,
+        okText: "Restaurar",
+        okClass: "btn-red"
+      });
+      if (!ok) return;
+
+      const res = await fetch("/api/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || "Error restaurando el backup.", "error");
+        return;
+      }
+      showToast("Base de datos restaurada correctamente.", "success");
       await loadDashboard();
     }
 
@@ -406,8 +825,8 @@
       });
       const d = await res.json();
       const taxInfo = d.tax_free_applies
-        ? `Aplica Tax-Free: ${fmtJpy(d.tax_free_jpy)} (~${d.tax_free_eur.toFixed(2)} €)`
-        : "Sin Tax-Free (< 5.000 ¥)";
+        ? `Tax-Free (reembolso aeropuerto): ~${fmtJpy(d.tax_free_refund_jpy)} -> neto ~${fmtJpy(d.tax_free_jpy)} (~${d.tax_free_eur.toFixed(2)} €)`
+        : "Sin Tax-Free (< 5.500 ¥ IVA incl.)";
       const itemInfo = d.item ? `Objetivo: #${d.item.id} ${d.item.name} (Máx ${fmtJpy(d.item.max_price_jpy)})` : "No está en wishlist";
       const urls = d.market_urls || {};
       document.getElementById("eval-result").innerHTML = `
@@ -423,6 +842,100 @@
           <a target="_blank" href="${urls.yahoo_auctions}">Yahoo Auctions</a>
         </div>
       `;
+    }
+
+    function convertEurToJpy() {
+      const val = Number(document.getElementById("eur-conv").value);
+      const out = document.getElementById("eur-conv-res");
+      if (!val || val <= 0 || !appData?.fx?.rate) {
+        out.textContent = "≈ 0 ¥";
+        return;
+      }
+      const jpy = Math.round(val / appData.fx.rate);
+      out.textContent = `≈ ${fmtJpy(jpy)}`;
+    }
+
+    function calcTaxFreeCart() {
+      const raw = document.getElementById("tf-cart").value || "";
+      const nums = raw.split(/[+\s,;]+/).map(s => Number(s.replace(/[^\d.]/g, ""))).filter(n => n > 0);
+      const out = document.getElementById("tf-cart-res");
+      if (!nums.length) {
+        out.textContent = "Suma varios artículos en tienda para comprobar el mínimo de 5.500 ¥ (reembolso aeropuerto).";
+        return;
+      }
+      const total = Math.round(nums.reduce((a, b) => a + b, 0));
+      const rate = appData?.fx?.rate || 0;
+      const eur = (total * rate).toFixed(2);
+      const minTf = appData?.tax_free_min_jpy || 5500;
+      if (total >= minTf) {
+        const net = Math.round(total / 1.1);
+        const refund = total - net;
+        out.innerHTML = `<strong style="color:var(--green);">[Tax-Free OK]</strong> Total en caja: <strong>${fmtJpy(total)}</strong> (${eur} €) · Reembolso aeropuerto: ~<strong>${fmtJpy(refund)}</strong> (~${(refund * rate).toFixed(2)} €) → Neto: ~<strong>${fmtJpy(net)}</strong>`;
+      } else {
+        const missing = minTf - total;
+        out.innerHTML = `Total: <strong>${fmtJpy(total)}</strong> (${eur} €) · Faltan <strong>${fmtJpy(missing)}</strong> para llegar a ${fmtJpy(minTf)}.`;
+      }
+    }
+
+    async function editStoreNote(btn) {
+      const name = decodeURIComponent(btn.dataset.store);
+      const current = decodeURIComponent(btn.dataset.note || "");
+      const note = await openModal({
+        title: `Nota para ${name}`,
+        desc: "Escribe un apunte (déjalo vacío para borrar la nota):",
+        inputValue: current,
+        inputType: "text",
+        okText: "Guardar",
+        okClass: "btn-green"
+      });
+      if (note === null) return;
+      await fetch("/api/stores/note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, note })
+      });
+      showToast(note.trim() ? "Nota guardada." : "Nota eliminada.", "info");
+      await loadDashboard();
+    }
+
+    let _editingItemId = null;
+
+    function openEditModal(id) {
+      const item = (appData?.pending || []).find(i => i.id === id);
+      if (!item) return;
+      _editingItemId = id;
+      document.getElementById("edit-cat").value = item.category;
+      document.getElementById("edit-cond").value = item.condition;
+      document.getElementById("edit-name").value = item.name;
+      document.getElementById("edit-max").value = item.max_price_jpy;
+      document.getElementById("edit-modal-backdrop").classList.add("open");
+    }
+
+    function closeEditModal() {
+      _editingItemId = null;
+      document.getElementById("edit-modal-backdrop").classList.remove("open");
+    }
+
+    async function submitEditModal(e) {
+      e.preventDefault();
+      if (!_editingItemId) return;
+      const res = await fetch(`/api/wishlist/${_editingItemId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: document.getElementById("edit-cat").value,
+          condition: document.getElementById("edit-cond").value,
+          name: document.getElementById("edit-name").value,
+          max_price_jpy: Number(document.getElementById("edit-max").value)
+        })
+      });
+      closeEditModal();
+      if (!res.ok) {
+        showToast("No se pudo actualizar el artículo.", "error");
+        return;
+      }
+      showToast("Artículo actualizado.", "success");
+      await loadDashboard();
     }
 
     async function notifyToday() {
@@ -459,12 +972,13 @@
     let _modalResolve = null;
     let _modalHasInput = false;
 
-    function openModal({ title, desc, inputValue = null, okText = "Confirmar", okClass = "btn-green" }) {
+    function openModal({ title, desc, inputValue = null, inputType = "number", okText = "Confirmar", okClass = "btn-green" }) {
       document.getElementById("modal-title").textContent = title;
       document.getElementById("modal-desc").textContent = desc;
       const input = document.getElementById("modal-input");
       _modalHasInput = inputValue !== null;
       if (_modalHasInput) {
+        input.type = inputType;
         input.style.display = "block";
         input.value = inputValue;
       } else {
@@ -494,6 +1008,10 @@
     }
 
     document.addEventListener("keydown", (e) => {
+      if (document.getElementById("edit-modal-backdrop").classList.contains("open")) {
+        if (e.key === "Escape") closeEditModal();
+        return;
+      }
       if (!document.getElementById("modal-backdrop").classList.contains("open")) return;
       if (e.key === "Escape") closeModal(null);
       if (e.key === "Enter") { e.preventDefault(); submitModal(); }
@@ -515,4 +1033,5 @@
     loadDashboard();
   </script>
 </body>
+
 </html>

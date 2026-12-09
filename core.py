@@ -40,6 +40,7 @@ ITINERARY_PATH = Path(os.getenv("ITINERARY_PATH", str(BASE_DIR / "itinerary.json
 FX_API_URL = "https://open.er-api.com/v6/latest/JPY"
 FX_CACHE_TTL = timedelta(hours=6)
 DEFAULT_FALLBACK_RATE = 0.0061
+TAX_FREE_MIN_JPY = 5500  # 5.000 ¥ sin IVA = 5.500 ¥ con 10% IVA (reembolso aeropuerto desde nov 2026)
 
 VALID_CONDITIONS = {"cib": "CIB", "suelto": "Suelto", "junk": "Junk", "cualquiera": "Cualquiera"}
 
@@ -107,6 +108,15 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS visited_stores (
                 store_name TEXT PRIMARY KEY,
                 visited_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS store_notes (
+                store_name TEXT PRIMARY KEY,
+                note TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             )
             """
         )
@@ -258,9 +268,11 @@ async def evaluate_price_data(query_name: str, price_jpy: int) -> dict[str, Any]
     """Calcula todos los datos de evaluación de un precio frente a la wishlist."""
     rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
     price_eur = round(price_jpy * rate, 2)
-    tax_free_applies = price_jpy >= 5000
+    tax_free_applies = price_jpy >= TAX_FREE_MIN_JPY
     tax_free_jpy = int(round(price_jpy / 1.10)) if tax_free_applies else None
     tax_free_eur = round(tax_free_jpy * rate, 2) if tax_free_jpy is not None else None
+    tax_free_refund_jpy = (price_jpy - tax_free_jpy) if tax_free_jpy is not None else None
+    tax_free_refund_eur = round(tax_free_refund_jpy * rate, 2) if tax_free_refund_jpy is not None else None
 
     item = fuzzy_find_wishlist_item(query_name, include_purchased=True)
     verdict_code = "not_found"
@@ -292,6 +304,8 @@ async def evaluate_price_data(query_name: str, price_jpy: int) -> dict[str, Any]
         "tax_free_applies": tax_free_applies,
         "tax_free_jpy": tax_free_jpy,
         "tax_free_eur": tax_free_eur,
+        "tax_free_refund_jpy": tax_free_refund_jpy,
+        "tax_free_refund_eur": tax_free_refund_eur,
         "item": dict(item) if item is not None else None,
         "verdict_code": verdict_code,
         "verdict_label": verdict_label,
@@ -360,6 +374,37 @@ def fuzzy_find_store(query: str, stores: list[dict]) -> Optional[dict]:
     return best_store if best_score >= 0.45 else None
 
 
+def get_store_notes() -> dict[str, str]:
+    """Devuelve un diccionario {store_name: note} con notas personales de tiendas."""
+    try:
+        with get_db_connection() as conn:
+            rows = conn.execute("SELECT store_name, note FROM store_notes").fetchall()
+            return {row["store_name"]: row["note"] for row in rows}
+    except Exception as exc:
+        logger.error("Error leyendo store_notes: %s", exc)
+        return {}
+
+
+def set_store_note(store_name: str, note: str) -> str:
+    """Guarda o elimina la nota personal de una tienda en SQLite."""
+    clean = note.strip()
+    with get_db_connection() as conn:
+        if clean:
+            now_iso = datetime.now(JST).isoformat()
+            conn.execute(
+                """
+                INSERT INTO store_notes (store_name, note, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(store_name) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at
+                """,
+                (store_name, clean, now_iso),
+            )
+        else:
+            conn.execute("DELETE FROM store_notes WHERE store_name = ?", (store_name,))
+        conn.commit()
+    return clean
+
+
 def get_budget_eur() -> float:
     """Obtiene el presupuesto en EUR desde SQLite (o BUDGET_EUR de .env por defecto)."""
     try:
@@ -387,7 +432,7 @@ def set_budget_eur(amount: float) -> None:
 
 
 def get_budget_summary() -> dict[str, Any]:
-    """Devuelve estadísticas de gasto y presupuesto restante."""
+    """Devuelve estadísticas de gasto, desglose por categoría y presupuesto restante."""
     budget_eur = get_budget_eur()
     with get_db_connection() as conn:
         row = conn.execute(
@@ -399,15 +444,37 @@ def get_budget_summary() -> dict[str, Any]:
             WHERE purchased = 1
             """
         ).fetchone()
+        cat_rows = conn.execute(
+            """
+            SELECT category,
+                   COUNT(*) AS count,
+                   COALESCE(SUM(paid_price_jpy), 0) AS total_jpy,
+                   COALESCE(SUM(paid_price_eur), 0.0) AS total_eur
+            FROM wishlist
+            WHERE purchased = 1
+            GROUP BY category
+            ORDER BY total_eur DESC
+            """
+        ).fetchall()
     total_jpy = int(row["total_jpy"])
     total_eur = round(float(row["total_eur"]), 2)
     remaining_eur = round(budget_eur - total_eur, 2)
+    by_category = [
+        {
+            "category": r["category"],
+            "count": int(r["count"]),
+            "total_jpy": int(r["total_jpy"]),
+            "total_eur": round(float(r["total_eur"]), 2),
+        }
+        for r in cat_rows
+    ]
     return {
         "count_bought": int(row["count_bought"]),
         "total_jpy": total_jpy,
         "total_eur": total_eur,
         "budget_eur": budget_eur,
         "remaining_eur": remaining_eur,
+        "by_category": by_category,
     }
 
 
@@ -517,7 +584,10 @@ def build_daily_summary(target_date: date) -> str:
         lines.append("*Fuera de las fechas del itinerario principal (16 dic - 2 ene).*")
 
     lines.append("\n*Recordatorios críticos:*")
-    lines.append("• Lleva siempre el *pasaporte físico* para solicitar Tax-Free (compras >= 5.000 ¥).")
+    lines.append(
+        "• Lleva siempre el *pasaporte físico* (o *Visit Japan Web*) para registrar Tax-Free en compras >= *5.500 ¥* (IVA incl.). "
+        "Pagas el 100% en caja, *no abras/uses* las compras en Japón y pide el reembolso (~10%) en el aeropuerto al salir."
+    )
 
     if target_date == date(2026, 12, 30):
         lines.append(
@@ -576,6 +646,13 @@ def build_balance_summary(target_date: date) -> str:
         f"• Restante: *{budget['remaining_eur']:.2f} €* / {budget['budget_eur']:.2f} €\n"
         f"• Tiendas visitadas: *{visited_count}* / {total_stores}"
     )
+    if budget.get("by_category"):
+        lines.append("\n*Gasto por categoría:*")
+        for cat in budget["by_category"]:
+            lines.append(
+                f"• *{cat['category']}* ({cat['count']}): "
+                f"{format_jpy(cat['total_jpy'])} (*{cat['total_eur']:.2f} €*)"
+            )
     return "\n".join(lines)
 
 

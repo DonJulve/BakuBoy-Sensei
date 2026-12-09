@@ -66,7 +66,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     level=logging.INFO,
 )
-logger = logging.getLogger("japan-hunter-bot")
+logger = logging.getLogger("bakuboy-sensei-bot")
 
 
 # ---------------------------------------------------------------------------
@@ -148,11 +148,12 @@ async def build_price_reply_and_keyboard(
 
     if data["tax_free_applies"]:
         lines.append(
-            f"*Tax-Free (>= 5.000 ¥):* Aplica -> sin 10% son *{format_jpy(data['tax_free_jpy'])}* "
-            f"(~*{data['tax_free_eur']:.2f} €*)"
+            f"*Tax-Free (>= 5.500 ¥):* Aplica -> pagas *{format_jpy(price_jpy)}* en caja; "
+            f"reembolso aeropuerto ~*{format_jpy(data['tax_free_refund_jpy'])}* "
+            f"(neto ~*{format_jpy(data['tax_free_jpy'])}* / *{data['tax_free_eur']:.2f} €*)"
         )
     else:
-        lines.append("*Tax-Free:* No aplica (< 5.000 ¥)")
+        lines.append("*Tax-Free:* No aplica (< 5.500 ¥ IVA incl.)")
 
     buttons = []
     item = data["item"]
@@ -294,7 +295,7 @@ async def send_db_backup(app: Application) -> None:
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Mensaje de bienvenida y guía rápida de comandos."""
     text = (
-        "*Japan Collector Hunter Bot activo*\n"
+        "*BakuBoy-Sensei Bot activo*\n"
         "Especializado en caza de *Bakugan/BakuTech* y *Nintendo*.\n\n"
         "*Evaluación y Wishlist:*\n"
         "• `/p <nombre> <yenes>` o `<nombre> <yenes>` — Evalúa precio, EUR, Tax-Free, links de mercado y botones rápidos.\n"
@@ -306,7 +307,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/borrar <id>` — Elimina un artículo.\n\n"
         "*Ruta, Tiendas y Utilidades:*\n"
         "• `/hoy [YYYY-MM-DD]` — Itinerario, tiendas y avisos del día.\n"
+        "• `/resumen [YYYY-MM-DD]` — Balance de compras, gasto y presupuesto.\n"
         "• `/tiendas [ciudad]` — Tiendas clave por ciudad (Osaka, Kioto, Kanazawa, Nagano, Tokio).\n"
+        "• `/visitada <nombre>` — Marca o desmarca una tienda como visitada.\n"
+        "• `/eur <importe>` — Convierte euros (EUR) a yenes (JPY).\n"
         "• `/comparar <nombre>` — Enlaces de comparativa en JPFans, Mandarake, Suruga-ya, Mercari y Yahoo.\n"
         "• `/recordatorio <30m|2h|HH:MM> <texto>` — Programa una alerta puntual en hora JST.\n"
         "• `/japones` — Glosario rápido para etiquetas de tiendas japonesas.\n"
@@ -314,6 +318,38 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• *Enviar ubicación* — Las 3 tiendas más cercanas con enlace a Maps."
     )
     await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_eur_to_jpy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /eur <importe>: convierte euros a yenes (JPY)."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/eur <importe>`\nEjemplo: `/eur 50`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    raw = context.args[0].replace(",", ".").replace("€", "").strip()
+    try:
+        eur = float(raw)
+    except ValueError:
+        await update.message.reply_text("Introduce un importe válido en euros (ej. `/eur 50`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    if eur <= 0:
+        await update.message.reply_text("El importe debe ser mayor que 0.")
+        return
+
+    rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
+    jpy = int(round(eur / rate))
+    msg = (
+        f"*{eur:.2f} €* ≈ *{format_jpy(jpy)}*\n"
+        f"_(1 JPY = {rate:.5f} EUR | {fx_source})_"
+    )
+    if is_fallback:
+        msg += "\n_[Aviso] Usando tasa de respaldo._"
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
 
 
 @restricted
@@ -961,6 +997,7 @@ async def post_init(application: Application) -> None:
         BotCommand("resumen", "Balance de compras, gasto y presupuesto"),
         BotCommand("tiendas", "Tiendas clave por ciudad"),
         BotCommand("visitada", "Marca o desmarca una tienda visitada"),
+        BotCommand("eur", "Convierte euros (EUR) a yenes (JPY)"),
         BotCommand("comparar", "Enlaces de comparativa en tiendas"),
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
@@ -1018,7 +1055,7 @@ async def post_init(application: Application) -> None:
             now_str = datetime.now(JST).strftime("%d/%m %H:%M JST")
             await application.bot.send_message(
                 chat_id=ALLOWED_USER_ID,
-                text=f"*Japan Hunter Bot iniciado* ({now_str})",
+                text=f"*BakuBoy-Sensei Bot iniciado* ({now_str})",
                 parse_mode=ParseMode.MARKDOWN,
             )
         except Exception as exc:
@@ -1060,6 +1097,7 @@ def main() -> None:
     app.add_handler(CommandHandler("resumen", cmd_balance_summary))
     app.add_handler(CommandHandler("tiendas", cmd_stores))
     app.add_handler(CommandHandler("visitada", cmd_visit_store))
+    app.add_handler(CommandHandler("eur", cmd_eur_to_jpy))
     app.add_handler(CommandHandler("comparar", cmd_compare))
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
@@ -1069,7 +1107,7 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_direct_price_text))
     app.add_error_handler(error_handler)
 
-    logger.info("Iniciando Japan Hunter Bot en modo long polling (ALLOWED_USER_ID=%s)...", ALLOWED_USER_ID)
+    logger.info("Iniciando BakuBoy-Sensei Bot en modo long polling (ALLOWED_USER_ID=%s)...", ALLOWED_USER_ID)
     app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
 
 

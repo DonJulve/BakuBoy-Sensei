@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
 """
-Web Dashboard para Japan Collector Hunter (FastAPI + Uvicorn).
+Web Dashboard para BakuBoy-Sensei (FastAPI + Uvicorn).
 Comparte SQLite (WAL) con bot.py y envía notificaciones al bot de Telegram.
 """
 
 import secrets
+import sqlite3
+import tempfile
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from core import (
+    DB_PATH,
     ITINERARY_PATH,
     JST,
     STORES_PATH,
+    TAX_FREE_MIN_JPY,
     VALID_CONDITIONS,
     WEB_PASSWORD,
     build_balance_summary,
@@ -30,17 +35,19 @@ from core import (
     get_budget_summary,
     get_db_connection,
     get_jpy_to_eur_rate,
+    get_store_notes,
     get_store_status_for_date,
     get_visited_stores,
     init_db,
     load_json_file,
     notify_telegram,
     set_budget_eur,
+    set_store_note,
     set_store_visited,
 )
 
 BASE_WEB_DIR = Path(__file__).resolve().parent
-app = FastAPI(title="Japan Collector Hunter Dashboard")
+app = FastAPI(title="BakuBoy-Sensei Dashboard")
 app.mount("/static", StaticFiles(directory=str(BASE_WEB_DIR / "static")), name="static")
 security = HTTPBasic(auto_error=False)
 templates = Jinja2Templates(directory=str(BASE_WEB_DIR / "templates"))
@@ -95,6 +102,18 @@ class StoreVisitPayload(BaseModel):
     notify_bot: bool = True
 
 
+class WishlistUpdate(BaseModel):
+    category: str = Field(..., min_length=1, max_length=40)
+    condition: str = Field(default="Cualquiera")
+    name: str = Field(..., min_length=1, max_length=120)
+    max_price_jpy: int = Field(..., gt=0)
+
+
+class StoreNotePayload(BaseModel):
+    name: str = Field(..., min_length=1)
+    note: str = Field(default="", max_length=300)
+
+
 # ---------------------------------------------------------------------------
 # Rutas HTML y API REST
 # ---------------------------------------------------------------------------
@@ -123,12 +142,14 @@ async def api_dashboard():
 
     today_jst = datetime.now(JST).date()
     visited = get_visited_stores()
+    store_notes = get_store_notes()
     stores = load_json_file(STORES_PATH)
     for s in stores:
         is_open, status_label = get_store_status_for_date(s, today_jst)
         s["is_open_today"] = is_open
         s["status_today"] = status_label
         s["visited"] = s["name"] in visited
+        s["user_note"] = store_notes.get(s["name"], "")
     itinerary = load_json_file(ITINERARY_PATH)
 
     return {
@@ -139,6 +160,7 @@ async def api_dashboard():
         "stores": stores,
         "itinerary": itinerary,
         "today_jst": today_jst.isoformat(),
+        "tax_free_min_jpy": TAX_FREE_MIN_JPY,
     }
 
 
@@ -259,3 +281,230 @@ async def api_store_visit(payload: StoreVisitPayload):
         state_txt = "visitada" if payload.visited else "pendiente"
         await notify_telegram(f"*[Web] Tienda marcada como {state_txt}:* *{payload.name}*")
     return {"ok": True, "name": payload.name, "visited": payload.visited}
+
+
+@app.post("/api/stores/note", dependencies=[Depends(verify_auth)])
+async def api_store_note(payload: StoreNotePayload):
+    stores = load_json_file(STORES_PATH)
+    if not any(s.get("name") == payload.name for s in stores):
+        raise HTTPException(status_code=404, detail="Tienda no encontrada")
+    saved = set_store_note(payload.name, payload.note)
+    return {"ok": True, "name": payload.name, "note": saved}
+
+
+@app.put("/api/wishlist/{item_id}", dependencies=[Depends(verify_auth)])
+async def api_update_wishlist(item_id: int, payload: WishlistUpdate):
+    cond = VALID_CONDITIONS.get(payload.condition.lower(), "Cualquiera")
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE wishlist
+            SET category = ?, condition = ?, name = ?, max_price_jpy = ?
+            WHERE id = ? AND purchased = 0
+            """,
+            (payload.category.strip(), cond, payload.name.strip(), payload.max_price_jpy, item_id),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Artículo pendiente no encontrado")
+    return {"ok": True}
+
+
+@app.post("/api/wishlist/{item_id}/unbuy", dependencies=[Depends(verify_auth)])
+async def api_unbuy_wishlist(item_id: int):
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM wishlist WHERE id = ? AND purchased = 1", (item_id,)
+        ).fetchone()
+        if item is None:
+            raise HTTPException(status_code=404, detail="Compra no encontrada")
+        conn.execute(
+            """
+            UPDATE wishlist
+            SET purchased = 0,
+                paid_price_jpy = NULL,
+                paid_price_eur = NULL,
+                purchased_at = NULL
+            WHERE id = ?
+            """,
+            (item_id,),
+        )
+        conn.commit()
+    await notify_telegram(f"*[Web] Compra devuelta a wishlist:* `#{item_id}` *{item['name']}*")
+    return {"ok": True}
+
+
+@app.post("/api/purchases/clear", dependencies=[Depends(verify_auth)])
+async def api_clear_purchases():
+    with get_db_connection() as conn:
+        cur = conn.execute("DELETE FROM wishlist WHERE purchased = 1")
+        conn.commit()
+        deleted = cur.rowcount
+    if deleted > 0:
+        await notify_telegram(f"*[Web] Historial de compras vaciado* ({deleted} registros eliminados).")
+    return {"ok": True, "deleted": deleted}
+
+
+@app.get("/api/backup", dependencies=[Depends(verify_auth)])
+async def api_backup_db():
+    init_db()
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        with get_db_connection() as src, sqlite3.connect(tmp_path) as dst:
+            src.backup(dst)
+        data = tmp_path.read_bytes()
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    stamp = datetime.now(JST).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="BakuBoy-Sensei-backup-{stamp}.db"'},
+    )
+
+
+@app.post("/api/restore", dependencies=[Depends(verify_auth)])
+async def api_restore_db(request: Request):
+    data = await request.body()
+    if len(data) < 100 or not data.startswith(b"SQLite format 3\x00"):
+        raise HTTPException(status_code=400, detail="El archivo no es una base de datos SQLite válida")
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = Path(tmp.name)
+
+    try:
+        with sqlite3.connect(tmp_path) as src:
+            tables = {
+                r[0]
+                for r in src.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "wishlist" not in tables or "settings" not in tables:
+                raise HTTPException(
+                    status_code=400,
+                    detail="La base de datos no contiene las tablas esperadas (wishlist, settings)",
+                )
+            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(DB_PATH, timeout=15.0) as dst:
+                dst.execute("PRAGMA journal_mode=WAL;")
+                src.backup(dst)
+        init_db()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=400, detail=f"Error leyendo SQLite: {exc}") from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    await notify_telegram("*[Web] Base de datos restaurada* desde copia de seguridad.")
+    return {"ok": True}
+
+
+@app.get("/api/export/excel", dependencies=[Depends(verify_auth)])
+async def api_export_excel():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    rate, _, _ = await get_jpy_to_eur_rate()
+    budget = get_budget_summary()
+    visited = get_visited_stores()
+    stores = load_json_file(STORES_PATH)
+    today_jst = datetime.now(JST).date()
+
+    with get_db_connection() as conn:
+        pending = conn.execute(
+            "SELECT * FROM wishlist WHERE purchased = 0 ORDER BY category, id"
+        ).fetchall()
+        purchased = conn.execute(
+            "SELECT * FROM wishlist WHERE purchased = 1 ORDER BY purchased_at DESC"
+        ).fetchall()
+
+    wb = Workbook()
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+
+    def style_header(ws) -> None:
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+
+    def auto_width(ws) -> None:
+        for col in ws.columns:
+            max_len = max((len(str(c.value or "")) for c in col), default=10)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    # Hoja 1: Comprados
+    ws_bought = wb.active
+    ws_bought.title = "Compras"
+    ws_bought.append(["ID", "Categoría", "Estado", "Artículo", "Máx (¥)", "Pagado (¥)", "Pagado (€)", "Fecha Compra"])
+    for r in purchased:
+        ws_bought.append([
+            r["id"],
+            r["category"],
+            r["condition"],
+            r["name"],
+            r["max_price_jpy"],
+            r["paid_price_jpy"],
+            round(float(r["paid_price_eur"] or 0.0), 2),
+            r["purchased_at"] or "",
+        ])
+    style_header(ws_bought)
+    auto_width(ws_bought)
+
+    # Hoja 2: Wishlist Pendiente
+    ws_pending = wb.create_sheet("Wishlist Pendiente")
+    ws_pending.append(["ID", "Categoría", "Estado", "Artículo", "Máx (¥)", "Máx Est. (€)", "Fecha Creación"])
+    for r in pending:
+        max_jpy = int(r["max_price_jpy"] or 0)
+        ws_pending.append([
+            r["id"],
+            r["category"],
+            r["condition"],
+            r["name"],
+            max_jpy,
+            round(max_jpy * rate, 2),
+            r["created_at"] or "",
+        ])
+    style_header(ws_pending)
+    auto_width(ws_pending)
+
+    # Hoja 3: Resumen y Tiendas
+    ws_stores = wb.create_sheet("Resumen y Tiendas")
+    ws_stores.append(["Presupuesto (EUR)", "Gastado (EUR)", "Gastado (JPY)", "Restante (EUR)", "Tipo Cambio (1 JPY->EUR)", "Comprados"])
+    ws_stores.append([
+        round(budget["budget_eur"], 2),
+        round(budget["total_eur"], 2),
+        budget["total_jpy"],
+        round(budget["remaining_eur"], 2),
+        round(rate, 6),
+        budget["count_bought"],
+    ])
+    style_header(ws_stores)
+    ws_stores.append([])
+    ws_stores.append(["Ciudad", "Tienda", "Visitada", "Estado Hoy", "Horario", "Notas", "Google Maps"])
+    for cell in ws_stores[4]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for s in stores:
+        is_open, status_label = get_store_status_for_date(s, today_jst)
+        ws_stores.append([
+            s.get("city", ""),
+            s.get("name", ""),
+            "Sí" if s.get("name") in visited else "No",
+            status_label if is_open else f"CERRADA ({status_label})",
+            s.get("hours", ""),
+            s.get("notes", ""),
+            s.get("maps_url", ""),
+        ])
+    auto_width(ws_stores)
+
+    buf = BytesIO()
+    wb.save(buf)
+    stamp = today_jst.strftime("%Y%m%d")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="BakuBoy-Sensei-{stamp}.xlsx"'},
+    )

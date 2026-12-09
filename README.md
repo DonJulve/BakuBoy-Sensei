@@ -3,42 +3,43 @@
 Asistente personal de viaje por Telegram + **Dashboard Web** diseñado para **caza de coleccionismo en Japón** (**Bakugan / BakuTech** y **Nintendo**) durante el viaje del **16 de diciembre de 2026 al 2 de enero de 2027**.
 
 Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante **Docker Compose**, con dos servicios coordinados sobre la misma base de datos **SQLite (modo WAL)**:
-1. `japan-hunter-bot`: Bot de Telegram en **long polling** + planificador `APScheduler` en `Asia/Tokyo`.
-2. `japan-hunter-web`: Dashboard Web en **FastAPI** (`http://<IP-RPi>:8080`) sincronizado con el bot y capaz de enviarle notificaciones.
+1. `bakuboy-sensei-bot`: Bot de Telegram en **long polling** + planificador `APScheduler` en `Asia/Tokyo` (con registro automático de comandos en el menú `/`).
+2. `bakuboy-sensei-web`: Dashboard Web en **FastAPI** (`http://<IP-RPi>:8080`) sincronizado con el bot y capaz de enviarle notificaciones.
 
 ---
 
 ## Propósito y Funcionalidades
 
-1. **Evaluador rápido de precios (`/p` o texto directo + Botones Inline)**
-   - Convierte precios de yenes (`JPY`) a euros (`EUR`) consultando `https://open.er-api.com/v6/latest/JPY` con **caché de 6 horas** (en memoria y SQLite) y fallback resiliente.
-   - Calcula si aplica **Tax-Free** (`>= 5.000 ¥`), mostrando el precio estimado sin el 10% de IVA japonés.
+1. **Evaluador rápido de precios (`/p` o texto directo + `/eur` + Botones Inline)**
+   - Convierte precios de yenes (`JPY`) a euros (`EUR`) (y viceversa con `/eur`) consultando `https://open.er-api.com/v6/latest/JPY` con **caché de 6 horas** (en memoria y SQLite) y fallback resiliente.
+   - Calcula **Tax-Free (sistema de reembolso en aeropuerto desde nov 2026)**: aplica en compras `>= 5.500 ¥` (IVA incluido) en la misma tienda/día; muestra el importe a pagar en caja (100%) y el reembolso estimado (~10%) al salir en el aeropuerto.
    - Búsqueda difusa en tu `wishlist` con veredicto (`[CHOLLO]` / `[PRECIO JUSTO]` / `[CARO]`).
    - **Botones interactivos:** permite marcar como **Comprado** o **Añadir a wishlist** en un solo toque sin volver a escribir.
    - **Enlaces directos de mercado JP:** genera enlaces de búsqueda en **JPFans** (proxy de Mercari/Yahoo/Rakuten), **Mandarake**, **Suruga-ya**, **Mercari JP** y **Yahoo! Auctions JP** para contrastar precios reales al instante.
 
-2. **Gestión de Wishlist, Estado y Presupuesto**
+2. **Gestión de Wishlist, Estado, Categorías y Presupuesto**
    - Soporta estado del artículo (`CIB`, `Suelto`, `Junk` o `Cualquiera`).
    - `/comprados` para revisar lo ya adquirido y evitar compras duplicadas.
-   - Control de gasto acumulado y presupuesto restante (`BUDGET_EUR`).
+   - Control de gasto acumulado, **desglose por categoría** (`BakuTech`, `Bakugan`, `Nintendo`, `Otros`) y presupuesto restante (`BUDGET_EUR`).
 
-3. **Geofencing y Consulta de Tiendas**
+3. **Geofencing, Tiendas Visitadas y Notas**
    - Al enviar tu ubicación en Telegram, calcula con **Haversine** las **3 tiendas más cercanas** con distancia, horario y enlace directo a **Google Maps**.
-   - `/tiendas [ciudad]` para consultar las tiendas clave de cada parada en cualquier momento.
+   - `/tiendas [ciudad]` y `/visitada <nombre>` (además de botones inline) para marcar/desmarcar tiendas visitadas, sincronizado con la web.
    - `/japones` con glosario de etiquetas de segunda mano (*未開封*, *完品*, *箱説あり*, *ジャンク*, *免税*, etc.).
 
 4. **Alertas Proactivas y Resiliencia DevOps**
-   - Resumen automático diario a las **08:00 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, pasaporte Tax-Free, aviso especial del 30 dic y horarios reducidos/cierres del 31 dic al 2 ene).
+   - Resumen automático diario a las **08:00 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, recordatorio de pasaporte/*Visit Japan Web* para Tax-Free, aviso especial del 30 dic y horarios reducidos/cierres del 31 dic al 2 ene).
    - Aviso de cierre a las **19:00 JST** (1 hora antes del cierre habitual de tiendas).
-   - Balance automático del día a las **22:00 JST** con las compras registradas y presupuesto restante.
+   - Balance automático del día a las **22:00 JST** (y bajo demanda con `/resumen`) con compras del día, desglose por categoría y presupuesto restante.
    - Alertas automáticas de presupuesto bajo (< 20% restante) y recordatorios puntuales bajo demanda (`/recordatorio`).
    - **Aviso de arranque:** notifica por Telegram si la Raspberry Pi se reinicia.
    - **Auto-backup SQLite:** envía `hunter.db` por Telegram cada 2 días a las 23:30 JST (y bajo demanda con `/backup`).
 
-5. **Dashboard Web (`japan-hunter-web`)**
-   - Barra de progreso del presupuesto, wishlist interactiva, historial de compras, evaluador rápido, filtro de tiendas por ciudad y botón para enviar el resumen diario al bot.
-   - Al añadir o comprar desde la web, el bot te avisa automáticamente en Telegram.
-   - Protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
+5. **Dashboard Web (`bakuboy-sensei-web`)**
+   - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **deshacer compra**, borrar individual y **vaciar compras**).
+   - Evaluador rápido, **conversor EUR → JPY**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), filtro/búsqueda de tiendas, **tiendas visitadas tachadas**, **notas personales por tienda** y banner de itinerario.
+   - Botones en cabecera para enviar el itinerario o el balance de compras al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
+   - Modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
 
 ---
 
@@ -52,7 +53,7 @@ BakuBoy-Sensei/
 ├── templates/
 │   └── index.html        # Interfaz web oscura responsive
 ├── Dockerfile            # Imagen python:3.12-slim (ARM64) con tzdata en Asia/Tokyo
-├── docker-compose.yml    # Servicios japan-hunter-bot y japan-hunter-web
+├── docker-compose.yml    # Servicios bakuboy-sensei-bot y bakuboy-sensei-web
 ├── requirements.txt      # Dependencias Python
 ├── .env.example          # Plantilla de variables de entorno
 ├── stores.json           # Catálogo de tiendas clave
@@ -69,8 +70,9 @@ BakuBoy-Sensei/
 | Comando / Acción | Descripción | Ejemplo |
 | :--- | :--- | :--- |
 | `/start` o `/help` | Menú de bienvenida y comandos. | `/start` |
-| `/p <nombre> <yenes>` | Evalúa precio, Tax-Free, links de mercado y botones rápidos. | `/p Flare Dragaon 4800` |
+| `/p <nombre> <yenes>` | Evalúa precio, Tax-Free (reembolso aeropuerto), links y botones rápidos. | `/p Helios MK 2 4800` |
 | `<nombre> <yenes>` | Atajo directo sin escribir `/p`. | `GameBoy Micro 15000` |
+| `/eur <importe>` | Convierte euros (EUR) a yenes (JPY). | `/eur 50` |
 | `/add <cat> [CIB\|Suelto\|Junk] <nombre> <max_jpy>` | Añade objetivo a la wishlist. | `/add Nintendo CIB Pokemon Esmeralda 12000` |
 | `/comprado <id_o_nombre> <jpy>` | Registra compra y actualiza presupuesto. | `/comprado 1 4200` |
 | `/lista` | Wishlist pendiente y presupuesto restante. | `/lista` |
@@ -78,8 +80,10 @@ BakuBoy-Sensei/
 | `/presupuesto [eur]` | Consulta o modifica tu presupuesto total en EUR. | `/presupuesto 1500` |
 | `/borrar <id>` | Elimina un artículo por ID. | `/borrar 3` |
 | `/hoy [YYYY-MM-DD]` | Itinerario, tiendas y avisos del día. | `/hoy` o `/hoy 2026-12-30` |
-| `/tiendas [ciudad]` | Lista tiendas de una ciudad. | `/tiendas Osaka` |
-| `/comparar <nombre>` | Enlaces de comparativa (incluye JPFans). | `/comparar Flare Dragaon` |
+| `/resumen [YYYY-MM-DD]` | Balance de compras, categorías, presupuesto y tiendas visitadas. | `/resumen` |
+| `/tiendas [ciudad]` | Lista tiendas de una ciudad con botones para marcar visitadas. | `/tiendas Osaka` |
+| `/visitada <nombre>` | Marca o desmarca una tienda como visitada. | `/visitada Mandarake Grand Chaos` |
+| `/comparar [nombre]` | Enlaces de comparativa (incluye JPFans; por defecto `Helios MK 2`). | `/comparar Helios MK 2` |
 | `/recordatorio <tiempo> <texto>` | Alerta puntual en hora JST (`30m`, `2h`, `14:30`). | `/recordatorio 30m Revisar vitrina` |
 | `/japones` | Glosario de etiquetas japonesas en tienda. | `/japones` |
 | `/backup` | Envía una copia de `hunter.db` por Telegram. | `/backup` |
@@ -121,7 +125,7 @@ docker-compose ps
 docker-compose logs -f
 ```
 - **Telegram:** envía `/start` a tu bot.
-- **Web Dashboard:** abre `http://<IP-DE-TU-RASPBERRY>:8080` en el navegador.
+- **Web Dashboard:** abre `http://<IP-DE-TU-RASPBERRY>:8080` en el navegador (o usa **Tailscale** para acceder de forma segura desde Japón sin abrir puertos).
 
 ---
 
@@ -133,4 +137,4 @@ docker-compose logs -f
   git pull
   docker-compose up -d --build
   ```
-- **Backup manual:** `cp BakuBoy-Sensei/data/hunter.db ~/hunter_backup_$(date +%F).db` (o usa `/backup` en Telegram).
+- **Backup / Restore:** desde los botones de la web (**Backup (.db)** / **Restaurar (.db)**), con `/backup` en Telegram o copiando `data/hunter.db`.

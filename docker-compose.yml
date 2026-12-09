@@ -1,7 +1,7 @@
 services:
-  japan-hunter-bot:
+  bakuboy-sensei-bot:
     build: .
-    container_name: japan-hunter-bot
+    container_name: bakuboy-sensei-bot
     restart: unless-stopped
     env_file:
       - .env
@@ -17,9 +17,9 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  japan-hunter-web:
+  bakuboy-sensei-web:
     build: .
-    container_name: japan-hunter-web
+    container_name: bakuboy-sensei-web
     command: ["uvicorn", "web:app", "--host", "0.0.0.0", "--port", "8080"]
     restart: unless-stopped
     env_file:
@@ -33,7 +33,7 @@ services:
       - ./stores.json:/app/stores.json:ro
       - ./itinerary.json:/app/itinerary.json:ro
     depends_on:
-      - japan-hunter-bot
+      - bakuboy-sensei-bot
     logging:
       driver: "json-file"
       options:
