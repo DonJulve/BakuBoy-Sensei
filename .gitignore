@@ -1,0 +1,20 @@
+# Variables de entorno y secretos (NUNCA subir a Git)
+.env
+
+# Base de datos SQLite y archivos temporales WAL
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Sistema / Editores
+.DS_Store
+.vscode/
+.idea/

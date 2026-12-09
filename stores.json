@@ -1,0 +1,283 @@
+[
+  {
+    "name": "Mandarake Grand Chaos",
+    "city": "Osaka",
+    "lat": 34.6725,
+    "lon": 135.4986,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Mandarake+Grand+Chaos+Osaka+Japan",
+    "hours": "12:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "12:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "12:00 - 18:00 (Horario reducido Año Nuevo)",
+      "2027-01-02": "12:00 - 20:00 (Verificar aviso en web)"
+    },
+    "notes": "Imprescindible para Bakugan/BakuTech vintage, figuras y retro. Tax-Free disponible."
+  },
+  {
+    "name": "Suruga-ya Nipponbashi (Otaroad)",
+    "city": "Osaka",
+    "lat": 34.6615,
+    "lon": 135.5051,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Suruga-ya+Nipponbashi+%28Otaroad%29+Osaka+Japan",
+    "hours": "11:00 - 21:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "11:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario reducido Año Nuevo)",
+      "2027-01-02": "11:00 - 20:00 (Horario Año Nuevo)"
+    },
+    "notes": "Gran selección de juegos Nintendo retro/modernos y juguetes de segunda mano. Tax-Free >= 5000 JPY."
+  },
+  {
+    "name": "Jungle Osaka Nipponbashi",
+    "city": "Osaka",
+    "lat": 34.6601,
+    "lon": 135.505,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Jungle+Osaka+Nipponbashi+Osaka+Japan",
+    "hours": "11:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "11:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "closed"
+    },
+    "notes": "Juguetes, mechas y coleccionismo japonés. Revisar vitrinas de Bakugan/BakuTech."
+  },
+  {
+    "name": "Super Potato Namba",
+    "city": "Osaka",
+    "lat": 34.6619,
+    "lon": 135.505,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Super+Potato+Namba+Osaka+Japan",
+    "hours": "11:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "11:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario Año Nuevo)"
+    },
+    "notes": "Templo retro de Nintendo (Famicom, SNES, GBA, GameCube). Precios algo más altos pero gran estado."
+  },
+  {
+    "name": "Nintendo OSAKA",
+    "city": "Osaka",
+    "lat": 34.7024,
+    "lon": 135.496,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Nintendo+OSAKA+Osaka+Japan",
+    "hours": "10:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Cierre anticipado Daimaru Umeda)",
+      "2027-01-01": "closed",
+      "2027-01-02": "09:30 - 20:00 (Hatsuuri / Rebajas Año Nuevo)"
+    },
+    "notes": "Daimaru Umeda 13F. Merchandising oficial exclusivo de Nintendo Osaka."
+  },
+  {
+    "name": "Nintendo KYOTO",
+    "city": "Kioto",
+    "lat": 35.0033,
+    "lon": 135.7686,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Nintendo+KYOTO+Kioto+Japan",
+    "hours": "10:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Cierre anticipado Takashimaya)",
+      "2027-01-01": "closed",
+      "2027-01-02": "09:30 - 20:00 (Hatsuuri / Rebajas Año Nuevo)"
+    },
+    "notes": "Kyoto Takashimaya S.C. [T8] 7F. Merchandising oficial y estatua de Mario en la entrada."
+  },
+  {
+    "name": "Museo Nintendo (Uji)",
+    "city": "Kioto",
+    "lat": 34.8965,
+    "lon": 135.7834,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Museo+Nintendo+%28Uji%29+Kioto+Japan",
+    "hours": "10:00 - 18:00",
+    "closed_weekdays": [
+      1
+    ],
+    "special_closures": {
+      "2026-12-30": "closed",
+      "2026-12-31": "closed",
+      "2027-01-01": "closed",
+      "2027-01-02": "closed",
+      "2027-01-03": "closed"
+    },
+    "notes": "Cierra los martes y del 30 dic al 3 ene. Requiere entrada reservada con antelación."
+  },
+  {
+    "name": "Book Off Plus Kawaramachi",
+    "city": "Kioto",
+    "lat": 35.0046,
+    "lon": 135.7688,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Book+Off+Plus+Kawaramachi+Kioto+Japan",
+    "hours": "10:00 - 21:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario Año Nuevo)"
+    },
+    "notes": "Buena sección de videojuegos Nintendo de segunda mano y juguetes en el centro de Kioto."
+  },
+  {
+    "name": "Suruga-ya Teramachi",
+    "city": "Kioto",
+    "lat": 35.0056,
+    "lon": 135.7667,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Suruga-ya+Teramachi+Kioto+Japan",
+    "hours": "11:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "11:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 18:00 (Horario Año Nuevo)"
+    },
+    "notes": "Galería Teramachi. Juegos retro, cartas y coleccionismo variado."
+  },
+  {
+    "name": "Hard Off / Hobby Off Kanazawa Moroe",
+    "city": "Kanazawa",
+    "lat": 36.5973,
+    "lon": 136.6476,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Hard+Off+%2F+Hobby+Off+Kanazawa+Moroe+Kanazawa+Japan",
+    "hours": "10:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 18:00 (Horario Año Nuevo)"
+    },
+    "notes": "Tienda fuera del circuito turístico: ideal para encontrar chollos en BakuTech sueltos y consolas Nintendo."
+  },
+  {
+    "name": "Book Off Kanazawa Katamachi",
+    "city": "Kanazawa",
+    "lat": 36.5608,
+    "lon": 136.6525,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Book+Off+Kanazawa+Katamachi+Kanazawa+Japan",
+    "hours": "10:00 - 22:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario Año Nuevo)"
+    },
+    "notes": "Céntrica, buena para revisar juegos de DS/3DS/Switch y manga."
+  },
+  {
+    "name": "Hard Off / Hobby Off Nagano Kita",
+    "city": "Nagano",
+    "lat": 36.6634,
+    "lon": 138.2219,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Hard+Off+%2F+Hobby+Off+Nagano+Kita+Nagano+Japan",
+    "hours": "10:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 18:00 (Horario Año Nuevo)"
+    },
+    "notes": "Gran variedad de electrónica retro, consolas Nintendo y juguetes en caja o sueltos (Junk corner)."
+  },
+  {
+    "name": "Book Off Nagano Wakasato",
+    "city": "Nagano",
+    "lat": 36.638,
+    "lon": 138.1912,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Book+Off+Nagano+Wakasato+Nagano+Japan",
+    "hours": "10:00 - 22:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario Año Nuevo)"
+    },
+    "notes": "Videojuegos Nintendo usados a buen precio, menos competencia que en Tokio."
+  },
+  {
+    "name": "Mandarake Complex",
+    "city": "Tokio",
+    "lat": 35.7002,
+    "lon": 139.7707,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Mandarake+Complex+Tokio+Japan",
+    "hours": "12:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "12:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "12:00 - 18:00 (Horario reducido Año Nuevo)",
+      "2027-01-02": "12:00 - 20:00"
+    },
+    "notes": "8 plantas en Akihabara. Plantas de juguetes/BakuTech y videojuegos retro. Tax-Free disponible."
+  },
+  {
+    "name": "Suruga-ya Akihabara",
+    "city": "Tokio",
+    "lat": 35.7003,
+    "lon": 139.7704,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Suruga-ya+Akihabara+Tokio+Japan",
+    "hours": "10:00 - 21:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 19:00 (Horario Año Nuevo)",
+      "2027-01-02": "10:00 - 20:00"
+    },
+    "notes": "Varias tiendas especializadas en Akihabara (juegos retro, figuras, cartas). Muy buenos precios."
+  },
+  {
+    "name": "Hobby Off Akihabara",
+    "city": "Tokio",
+    "lat": 35.7009,
+    "lon": 139.7712,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Hobby+Off+Akihabara+Tokio+Japan",
+    "hours": "11:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "11:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 18:00 (Horario Año Nuevo)",
+      "2027-01-02": "11:00 - 20:00"
+    },
+    "notes": "Compacta pero con rotaciones rápidas de juguetes, cápsulas y coleccionismo."
+  },
+  {
+    "name": "Trader Akihabara (Honten)",
+    "city": "Tokio",
+    "lat": 35.6997,
+    "lon": 139.7711,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Trader+Akihabara+%28Honten%29+Tokio+Japan",
+    "hours": "10:00 - 20:30",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Horario reducido Nochevieja)",
+      "2027-01-01": "11:00 - 18:00 (Horario Año Nuevo)",
+      "2027-01-02": "10:00 - 20:00"
+    },
+    "notes": "Referencia en Akihabara para videojuegos Nintendo nuevos y de segunda mano en excelente estado."
+  },
+  {
+    "name": "Nakano Broadway",
+    "city": "Tokio",
+    "lat": 35.7092,
+    "lon": 139.6656,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Nakano+Broadway+Tokio+Japan",
+    "hours": "12:00 - 20:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "12:00 - 18:00 (Varios locales cerrados o cierre anticipado)",
+      "2027-01-01": "closed",
+      "2027-01-02": "12:00 - 18:00 (Apertura parcial de locales)"
+    },
+    "notes": "Meca del coleccionismo vintage (docenas de tiendas Mandarake y locales independientes). Muchas tiendas cierran el 1 de enero."
+  },
+  {
+    "name": "Nintendo TOKYO",
+    "city": "Tokio",
+    "lat": 35.662,
+    "lon": 139.6987,
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=Nintendo+TOKYO+Tokio+Japan",
+    "hours": "10:00 - 21:00",
+    "closed_weekdays": [],
+    "special_closures": {
+      "2026-12-31": "10:00 - 18:00 (Cierre anticipado Shibuya PARCO)",
+      "2027-01-01": "closed",
+      "2027-01-02": "10:00 - 21:00 (Hatsuuri Shibuya PARCO)"
+    },
+    "notes": "Shibuya PARCO 6F. Tienda insignia oficial. Puede haber cola/ticket numerado en horas punta."
+  }
+]

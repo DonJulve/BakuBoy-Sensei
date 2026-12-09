@@ -1,0 +1,58 @@
+[
+  {
+    "start_date": "2026-12-16",
+    "end_date": "2026-12-17",
+    "city": "Osaka",
+    "label": "Llegada a Japón / Osaka",
+    "notes": "Aterrizaje y primeros paseos. Recuerda llevar siempre el pasaporte encima para Tax-Free."
+  },
+  {
+    "start_date": "2026-12-18",
+    "end_date": "2026-12-19",
+    "city": "Osaka",
+    "label": "Osaka (Namba / Nipponbashi / Umeda)",
+    "notes": "Días fuertes de caza en Den Den Town (Nipponbashi) y Nintendo OSAKA."
+  },
+  {
+    "start_date": "2026-12-20",
+    "end_date": "2026-12-22",
+    "city": "Kioto",
+    "label": "Kioto y Uji",
+    "notes": "Visita a Nintendo KYOTO, Museo Nintendo en Uji (revisa horario/entrada) y tiendas de Kawaramachi/Teramachi."
+  },
+  {
+    "start_date": "2026-12-23",
+    "end_date": "2026-12-24",
+    "city": "Kanazawa",
+    "label": "Kanazawa",
+    "notes": "Oportunidad de oro en Hard Off / Hobby Off locales: suele haber menos turistas y mejores precios en BakuTech."
+  },
+  {
+    "start_date": "2026-12-25",
+    "end_date": "2026-12-25",
+    "city": "Nagano",
+    "label": "Nagano",
+    "notes": "Revisa el Hard Off / Book Off local antes de subir a la zona de onsen."
+  },
+  {
+    "start_date": "2026-12-26",
+    "end_date": "2026-12-27",
+    "city": "Kusatsu",
+    "label": "Kusatsu Onsen",
+    "notes": "Días de descanso y onsen en Gunma. Sin tiendas de coleccionismo principales en ruta: ¡disfruta del baño termal!"
+  },
+  {
+    "start_date": "2026-12-28",
+    "end_date": "2026-12-30",
+    "city": "Tokio",
+    "label": "Tokio (Akihabara / Nakano / Shibuya)",
+    "notes": "Recta final de compras en Akihabara, Nakano Broadway y Nintendo TOKYO."
+  },
+  {
+    "start_date": "2026-12-31",
+    "end_date": "2027-01-02",
+    "city": "Tokio",
+    "label": "Tokio Año Nuevo",
+    "notes": "Periodo de Fin de Año y Año Nuevo (年末年始): muchas tiendas cierran o reducen horarios."
+  }
+]

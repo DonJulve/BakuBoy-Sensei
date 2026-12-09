@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Japan Collector Hunter — Dashboard</title>
+  <link rel="icon" type="image/jpeg" href="/static/icon.jpg" />
+  <link rel="apple-touch-icon" href="/static/icon.jpg" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #eab308;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      background: #020617; border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 1rem;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .badge {
+      background: #0f172a; border: 1px solid var(--border);
+      padding: 0.35rem 0.7rem; border-radius: 999px; font-size: 0.85rem; color: var(--accent);
+    }
+    main { max-width: 1150px; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1.25rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.15rem;
+    }
+    .card h2 { margin-top: 0; font-size: 1.05rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+    .progress-bar {
+      width: 100%; height: 12px; background: #0f172a; border-radius: 999px; overflow: hidden; margin: 0.6rem 0;
+    }
+    .progress-fill { height: 100%; background: var(--green); transition: width 0.3s; }
+    .stats-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.92rem; }
+    form.inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.8rem; }
+    input, select, button {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.9rem;
+      transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s, background-color 0.15s;
+    }
+    input, select { flex: 1; min-width: 120px; }
+    input:focus, select:focus {
+      outline: none; border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+    }
+    input::placeholder { color: var(--muted); opacity: 0.75; }
+    /* Ocultar flechas nativas blancas en inputs numéricos */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+    /* Estilo oscuro personalizado para select */
+    select {
+      -webkit-appearance: none;
+      -moz-appearance: none;
+      appearance: none;
+      padding-right: 2.1rem;
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 0.65rem center;
+      background-size: 1rem;
+    }
+    select option { background: #0f172a; color: var(--text); }
+    button { cursor: pointer; background: var(--accent); color: #020617; font-weight: 600; border: none; }
+    button:hover { opacity: 0.9; }
+    button.btn-sm { padding: 0.3rem 0.55rem; font-size: 0.8rem; }
+    button.btn-green { background: var(--green); color: #020617; }
+    button.btn-red { background: var(--red); color: #fff; }
+    button.btn-outline { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+    button.btn-outline:hover { background: rgba(56, 189, 248, 0.12); opacity: 1; }
+    tbody tr:hover { background: rgba(15, 23, 42, 0.5); }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.55rem 0.4rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    .eval-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem; margin-top: 0.6rem; }
+    .tabs { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+      <img src="/static/icon.jpg" alt="Icono" style="width:36px; height:36px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
+      <h1>Japan Collector Hunter — Dashboard</h1>
+    </div>
+    <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+      <span id="fx-badge" class="badge">Cargando FX...</span>
+      <button class="btn-outline" onclick="notifyToday()">Enviar resumen hoy al Bot</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid-2">
+      <!-- Presupuesto -->
+      <section class="card">
+        <h2>Presupuesto de Coleccionismo</h2>
+        <div class="stats-row">
+          <span>Gastado: <strong id="spent-eur">0 €</strong> (<span id="spent-jpy">0 ¥</span>)</span>
+          <span>Restante: <strong id="rem-eur">0 €</strong> / <span id="budget-eur">0 €</span></span>
+        </div>
+        <div class="progress-bar"><div id="budget-fill" class="progress-fill" style="width:0%"></div></div>
+        <div class="muted" id="bought-count" style="margin-bottom:0.6rem;">0 artículos comprados</div>
+        <form class="inline-form" style="margin-bottom:0;" onsubmit="updateBudget(event)">
+          <input id="new-budget" type="number" step="0.01" min="1" placeholder="Nuevo presupuesto (EUR)" required />
+          <button type="submit" class="btn-outline">Cambiar presupuesto</button>
+        </form>
+      </section>
+
+      <!-- Evaluador rápido -->
+      <section class="card">
+        <h2>Evaluador Rápido (Tax-Free & Wishlist)</h2>
+        <form class="inline-form" onsubmit="evaluatePrice(event)">
+          <input id="eval-name" placeholder="Nombre (ej. Flare Dragaon)" required />
+          <input id="eval-price" type="number" min="1" placeholder="Precio ¥" required />
+          <button type="submit">Evaluar</button>
+        </form>
+        <div id="eval-result" class="eval-box muted">Introduce un artículo y su precio en yenes.</div>
+      </section>
+    </div>
+
+    <!-- Wishlist -->
+    <section class="card">
+      <h2>Wishlist Pendiente</h2>
+      <form class="inline-form" onsubmit="addWishlist(event)">
+        <select id="add-cat">
+          <option value="BakuTech">BakuTech</option>
+          <option value="Bakugan">Bakugan</option>
+          <option value="Nintendo">Nintendo</option>
+          <option value="Otros">Otros</option>
+        </select>
+        <select id="add-cond">
+          <option value="Cualquiera">Cualquiera</option>
+          <option value="CIB">CIB</option>
+          <option value="Suelto">Suelto</option>
+          <option value="Junk">Junk</option>
+        </select>
+        <input id="add-name" placeholder="Nombre del artículo" required />
+        <input id="add-max" type="number" min="1" placeholder="Máx ¥" required />
+        <button type="submit">+ Añadir</button>
+      </form>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Cat.</th><th>Estado</th><th>Artículo</th><th>Máx (¥ / €)</th><th>Mercado</th><th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="pending-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <!-- Comprados -->
+      <section class="card">
+        <h2>Historial de Compras</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>ID</th><th>Artículo</th><th>Pagado</th></tr></thead>
+            <tbody id="bought-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tiendas por ciudad -->
+      <section class="card">
+        <h2>Tiendas e Itinerario</h2>
+        <div class="tabs" id="city-tabs"></div>
+        <div id="stores-list" style="max-height: 320px; overflow-y: auto;"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    let appData = null;
+    let selectedCity = "Todas";
+
+    const fmtJpy = (n) => Number(n).toLocaleString("es-ES") + " ¥";
+
+    async function loadDashboard() {
+      const res = await fetch("/api/dashboard");
+      appData = await res.json();
+      renderAll();
+    }
+
+    function renderAll() {
+      const { fx, budget, pending, purchased, stores } = appData;
+      document.getElementById("fx-badge").textContent =
+        `1 JPY = ${fx.rate.toFixed(5)} EUR (${fx.source})`;
+
+      document.getElementById("spent-eur").textContent = `${budget.total_eur.toFixed(2)} €`;
+      document.getElementById("spent-jpy").textContent = fmtJpy(budget.total_jpy);
+      document.getElementById("rem-eur").textContent = `${budget.remaining_eur.toFixed(2)} €`;
+      document.getElementById("budget-eur").textContent = `${budget.budget_eur.toFixed(2)} €`;
+      document.getElementById("bought-count").textContent = `${budget.count_bought} artículos comprados`;
+
+      const pct = Math.min(100, Math.max(0, (budget.total_eur / Math.max(budget.budget_eur, 1)) * 100));
+      const fill = document.getElementById("budget-fill");
+      fill.style.width = `${pct}%`;
+      fill.style.background = pct > 90 ? "var(--red)" : pct > 70 ? "var(--yellow)" : "var(--green)";
+
+      const pBody = document.getElementById("pending-tbody");
+      pBody.innerHTML = pending.length ? pending.map(item => {
+        const eur = (item.max_price_jpy * fx.rate).toFixed(2);
+        const q = encodeURIComponent(item.name);
+        return `<tr>
+          <td>#${item.id}</td>
+          <td>${item.category}</td>
+          <td>${item.condition}</td>
+          <td><strong>${item.name}</strong></td>
+          <td>${fmtJpy(item.max_price_jpy)} <span class="muted">(~${eur} €)</span></td>
+          <td>
+            <a target="_blank" href="https://order.mandarake.co.jp/order/listPage/list?keyword=${q}">Mandarake</a> ·
+            <a target="_blank" href="https://www.suruga-ya.jp/search?search_word=${q}">Suruga-ya</a> ·
+            <a target="_blank" href="https://jp.mercari.com/search?keyword=${q}">Mercari</a> ·
+            <a target="_blank" href="https://www.jpfans.com/search?keyword=${q}">JPFans</a>
+          </td>
+          <td style="white-space:nowrap;">
+            <button class="btn-sm btn-green" onclick="buyItem(${item.id}, ${item.max_price_jpy})">Comprado</button>
+            <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
+          </td>
+        </tr>`;
+      }).join("") : `<tr><td colspan="7" class="muted">No hay artículos pendientes.</td></tr>`;
+
+      const bBody = document.getElementById("bought-tbody");
+      bBody.innerHTML = purchased.length ? purchased.map(item => `
+        <tr>
+          <td>#${item.id}</td>
+          <td>[${item.category}] <strong>${item.name}</strong></td>
+          <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
+        </tr>`).join("") : `<tr><td colspan="3" class="muted">Aún no hay compras registradas.</td></tr>`;
+
+      const cities = ["Todas", ...new Set(stores.map(s => s.city))];
+      document.getElementById("city-tabs").innerHTML = cities.map(c =>
+        `<button class="btn-sm ${c === selectedCity ? '' : 'btn-outline'}" onclick="selectCity('${c}')">${c}</button>`
+      ).join("");
+
+      const filtered = selectedCity === "Todas" ? stores : stores.filter(s => s.city === selectedCity);
+      document.getElementById("stores-list").innerHTML = filtered.map(s => {
+        const stColor = s.is_open_today ? "var(--green)" : "var(--red)";
+        const stTag = s.is_open_today ? "ABIERTA" : "CERRADA";
+        const mapsUrl = s.maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.name + ' ' + s.city + ' Japan')}`;
+        return `
+        <div style="padding:0.5rem 0; border-bottom:1px solid var(--border);">
+          <strong style="color:${stColor}; font-size:0.78rem;">[${stTag}]</strong>
+          <strong>${s.name}</strong> <span class="muted">(${s.city} · ${s.status_today || s.hours})</span>
+          — <a target="_blank" href="${mapsUrl}">Maps</a>
+          <div class="muted">${s.notes || ""}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function selectCity(city) { selectedCity = city; renderAll(); }
+
+    async function addWishlist(e) {
+      e.preventDefault();
+      await fetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: document.getElementById("add-cat").value,
+          condition: document.getElementById("add-cond").value,
+          name: document.getElementById("add-name").value,
+          max_price_jpy: Number(document.getElementById("add-max").value),
+          notify_bot: true
+        })
+      });
+      document.getElementById("add-name").value = "";
+      document.getElementById("add-max").value = "";
+      await loadDashboard();
+    }
+
+    async function buyItem(id, suggested) {
+      const val = prompt("¿Cuánto pagaste en yenes (JPY)?", suggested);
+      if (!val || isNaN(val) || Number(val) <= 0) return;
+      await fetch(`/api/wishlist/${id}/buy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paid_price_jpy: Number(val), notify_bot: true })
+      });
+      await loadDashboard();
+    }
+
+    async function deleteItem(id) {
+      if (!confirm(`¿Eliminar el artículo #${id}?`)) return;
+      await fetch(`/api/wishlist/${id}`, { method: "DELETE" });
+      await loadDashboard();
+    }
+
+    async function evaluatePrice(e) {
+      e.preventDefault();
+      const res = await fetch("/api/evaluate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("eval-name").value,
+          price_jpy: Number(document.getElementById("eval-price").value)
+        })
+      });
+      const d = await res.json();
+      const taxInfo = d.tax_free_applies
+        ? `Aplica Tax-Free: ${fmtJpy(d.tax_free_jpy)} (~${d.tax_free_eur.toFixed(2)} €)`
+        : "Sin Tax-Free (< 5.000 ¥)";
+      const itemInfo = d.item ? `Objetivo: #${d.item.id} ${d.item.name} (Máx ${fmtJpy(d.item.max_price_jpy)})` : "No está en wishlist";
+      const urls = d.market_urls || {};
+      document.getElementById("eval-result").innerHTML = `
+        <div><strong>${fmtJpy(d.price_jpy)}</strong> = <strong>${d.price_eur.toFixed(2)} €</strong> | ${taxInfo}</div>
+        <div>${itemInfo}</div>
+        <div><strong>${d.verdict_label}</strong></div>
+        <div class="muted" style="margin-top:0.35rem;">
+          Comparar:
+          <a target="_blank" href="${urls.jpfans}">JPFans</a> ·
+          <a target="_blank" href="${urls.mandarake}">Mandarake</a> ·
+          <a target="_blank" href="${urls.surugaya}">Suruga-ya</a> ·
+          <a target="_blank" href="${urls.mercari}">Mercari</a> ·
+          <a target="_blank" href="${urls.yahoo_auctions}">Yahoo Auctions</a>
+        </div>
+      `;
+    }
+
+    async function notifyToday() {
+      const res = await fetch("/api/notify-today", { method: "POST" });
+      const d = await res.json();
+      alert(d.ok ? "Resumen enviado a tu Telegram." : "Revisa TELEGRAM_BOT_TOKEN y ALLOWED_USER_ID.");
+    }
+
+    async function updateBudget(e) {
+      e.preventDefault();
+      const val = Number(document.getElementById("new-budget").value);
+      if (!val || val <= 0) return;
+      await fetch("/api/budget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ budget_eur: val, notify_bot: true })
+      });
+      document.getElementById("new-budget").value = "";
+      await loadDashboard();
+    }
+
+    loadDashboard();
+  </script>
+</body>
+</html>

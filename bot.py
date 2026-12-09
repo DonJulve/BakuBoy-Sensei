@@ -1,0 +1,964 @@
+#!/usr/bin/env python3
+"""
+Japan Collector Assistant Bot (Bakugan/BakuTech & Nintendo)
+Diseñado para Raspberry Pi 5 (ARM64) con Docker, SQLite (WAL) y APScheduler en Asia/Tokyo.
+"""
+
+import logging
+import re
+import uuid
+from datetime import date, datetime, timedelta
+from functools import wraps
+from urllib.parse import quote_plus
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from core import (
+    ALLOWED_USER_ID,
+    DB_PATH,
+    JST,
+    STORES_PATH,
+    TELEGRAM_BOT_TOKEN,
+    VALID_CONDITIONS,
+    build_daily_summary,
+    check_budget_warning,
+    evaluate_price_data,
+    format_distance,
+    format_jpy,
+    fuzzy_find_wishlist_item,
+    get_budget_summary,
+    get_db_connection,
+    get_jpy_to_eur_rate,
+    get_store_status_for_date,
+    haversine_km,
+    init_db,
+    load_json_file,
+    market_search_urls,
+    parse_yen_amount,
+    set_budget_eur,
+)
+
+logging.basicConfig(
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger("japan-hunter-bot")
+
+
+# ---------------------------------------------------------------------------
+# Seguridad: Restricción estricta a ALLOWED_USER_ID
+# ---------------------------------------------------------------------------
+def restricted(func):
+    """Decorador que restringe el acceso únicamente a ALLOWED_USER_ID."""
+
+    @wraps(func)
+    async def wrapped(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
+        user = update.effective_user
+        if not user or user.id != ALLOWED_USER_ID:
+            uid = user.id if user else "desconocido"
+            logger.warning("Acceso denegado a usuario no autorizado: %s", uid)
+            return
+        return await func(update, context, *args, **kwargs)
+
+    return wrapped
+
+
+# ---------------------------------------------------------------------------
+# Helpers de Compra y Evaluación
+# ---------------------------------------------------------------------------
+async def mark_item_purchased(item_id: int, paid_jpy: int) -> tuple[bool, str]:
+    """Marca un artículo como comprado en SQLite y devuelve (ok, mensaje)."""
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM wishlist WHERE id = ? AND purchased = 0", (item_id,)
+        ).fetchone()
+        if item is None:
+            return False, f"[Error] El artículo `#{item_id}` no existe o ya estaba comprado."
+
+        rate, _, _ = await get_jpy_to_eur_rate()
+        paid_eur = round(paid_jpy * rate, 2)
+        now_iso = datetime.now(JST).isoformat()
+
+        conn.execute(
+            """
+            UPDATE wishlist
+            SET purchased = 1,
+                paid_price_jpy = ?,
+                paid_price_eur = ?,
+                purchased_at = ?
+            WHERE id = ?
+            """,
+            (paid_jpy, paid_eur, now_iso, item_id),
+        )
+        conn.commit()
+
+    budget = get_budget_summary()
+    warning = check_budget_warning(budget)
+    msg = (
+        f"*Compra registrada*\n"
+        f"• Artículo: `#{item['id']}` [{item['category']} | {item['condition']}] *{item['name']}*\n"
+        f"• Pagado: *{format_jpy(paid_jpy)}* (~*{paid_eur:.2f} €*)\n\n"
+        f"*Presupuesto:*\n"
+        f"• Gasto acumulado: {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*)\n"
+        f"• Presupuesto actual: {budget['budget_eur']:.2f} €\n"
+        f"• *Restante:* *{budget['remaining_eur']:.2f} €*"
+    )
+    if warning:
+        msg += f"\n\n*{warning}*"
+    return True, msg
+
+
+async def build_price_reply_and_keyboard(
+    query_name: str, price_jpy: int, context: ContextTypes.DEFAULT_TYPE
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Genera el texto de evaluación y los botones inline de acción rápida."""
+    data = await evaluate_price_data(query_name, price_jpy)
+    urls = data["market_urls"]
+
+    lines = [
+        f"*Evaluación:* `{query_name}` — *{format_jpy(price_jpy)}*",
+        f"*En Euros:* *{data['price_eur']:.2f} €* _(1 JPY = {data['rate']:.5f} EUR | {data['fx_source']})_",
+    ]
+    if data["is_fallback"]:
+        lines.append("[Aviso] _Usando tasa de respaldo por fallo temporal de la API de divisa._")
+
+    if data["tax_free_applies"]:
+        lines.append(
+            f"*Tax-Free (>= 5.000 ¥):* Aplica -> sin 10% son *{format_jpy(data['tax_free_jpy'])}* "
+            f"(~*{data['tax_free_eur']:.2f} €*)"
+        )
+    else:
+        lines.append("*Tax-Free:* No aplica (< 5.000 ¥)")
+
+    buttons = []
+    item = data["item"]
+
+    if item is None:
+        lines.append("\n_No encontrado en tu wishlist._")
+        # Guardar consulta temporal para botones inline (límite 64 bytes en callback_data)
+        token = uuid.uuid4().hex[:8]
+        pending_adds = context.user_data.setdefault("pending_adds", {})
+        pending_adds[token] = {"name": query_name, "price": price_jpy}
+        buttons.append(
+            [
+                InlineKeyboardButton("+ Añadir BakuTech", callback_data=f"qadd:BakuTech:{token}"),
+                InlineKeyboardButton("+ Añadir Nintendo", callback_data=f"qadd:Nintendo:{token}"),
+            ]
+        )
+    else:
+        max_jpy = int(item["max_price_jpy"])
+        max_eur = max_jpy * data["rate"]
+        status_tag = " _(ya comprado)_" if item["purchased"] else ""
+        lines.append(
+            f"\n*Objetivo:* `#{item['id']}` [{item['category']} | {item['condition']}] "
+            f"*{item['name']}*{status_tag}\n"
+            f"*Máximo fijado:* {format_jpy(max_jpy)} (~{max_eur:.2f} €)\n"
+            f"*Veredicto:* {data['verdict_label']}"
+        )
+        if data["tax_free_saves_budget"]:
+            lines.append("_Con el descuento Tax-Free SÍ entra dentro de tu máximo._")
+
+        if not item["purchased"]:
+            buttons.append(
+                [
+                    InlineKeyboardButton(
+                        f"Marcar comprado ({format_jpy(price_jpy)})",
+                        callback_data=f"qbuy:{item['id']}:{price_jpy}",
+                    )
+                ]
+            )
+
+    lines.append(
+        f"\n*Comprobar mercado JP:* "
+        f"[Mandarake]({urls['mandarake']}) · [Suruga-ya]({urls['surugaya']}) · "
+        f"[Mercari]({urls['mercari']}) · [Yahoo Auctions]({urls['yahoo_auctions']}) · "
+        f"[JPFans]({urls['jpfans']})"
+    )
+
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+# ---------------------------------------------------------------------------
+# Jobs de APScheduler (Alertas 08:00 JST + Auto-Backup SQLite)
+# ---------------------------------------------------------------------------
+async def daily_morning_alert(app: Application) -> None:
+    """Envía el resumen diario a las 08:00 JST del 18 dic al 2 ene."""
+    today_jst = datetime.now(JST).date()
+    if not (date(2026, 12, 18) <= today_jst <= date(2027, 1, 2)):
+        return
+    if not ALLOWED_USER_ID:
+        return
+
+    message = build_daily_summary(today_jst)
+    try:
+        await app.bot.send_message(
+            chat_id=ALLOWED_USER_ID,
+            text=message,
+            parse_mode=ParseMode.MARKDOWN,
+            disable_web_page_preview=True,
+        )
+        logger.info("Alerta diaria 08:00 JST enviada (%s).", today_jst)
+    except Exception as exc:
+        logger.error("Error enviando alerta diaria: %s", exc)
+
+
+async def daily_evening_summary(app: Application) -> None:
+    """Envía el balance del día a las 22:00 JST del 16 dic al 2 ene."""
+    today_jst = datetime.now(JST).date()
+    if not (date(2026, 12, 16) <= today_jst <= date(2027, 1, 2)):
+        return
+    if not ALLOWED_USER_ID:
+        return
+
+    today_prefix = today_jst.isoformat()
+    with get_db_connection() as conn:
+        today_items = conn.execute(
+            """
+            SELECT id, category, name, paid_price_jpy, paid_price_eur
+            FROM wishlist
+            WHERE purchased = 1 AND purchased_at LIKE ?
+            ORDER BY purchased_at
+            """,
+            (f"{today_prefix}%",),
+        ).fetchall()
+        pending_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM wishlist WHERE purchased = 0"
+        ).fetchone()["cnt"]
+
+    budget = get_budget_summary()
+    lines = [f"*Balance de fin de día — {today_jst.strftime('%d/%m/%Y')} (22:00 JST)*"]
+
+    if today_items:
+        day_jpy = sum(int(r["paid_price_jpy"] or 0) for r in today_items)
+        day_eur = sum(float(r["paid_price_eur"] or 0.0) for r in today_items)
+        lines.append(f"\n*Compras de hoy ({len(today_items)}):*")
+        for r in today_items:
+            lines.append(
+                f"• `#{r['id']}` [{r['category']}] {r['name']} — "
+                f"{format_jpy(int(r['paid_price_jpy'] or 0))} ({float(r['paid_price_eur'] or 0.0):.2f} €)"
+            )
+        lines.append(f"*Total hoy:* {format_jpy(day_jpy)} ({day_eur:.2f} €)")
+    else:
+        lines.append("\nHoy no se han registrado compras.")
+
+    lines.append(
+        f"\n*Estado general:*\n"
+        f"• Gastado total: {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*)\n"
+        f"• Restante: *{budget['remaining_eur']:.2f} €* / {budget['budget_eur']:.2f} €\n"
+        f"• Pendientes en wishlist: *{pending_count}*"
+    )
+
+    try:
+        await app.bot.send_message(
+            chat_id=ALLOWED_USER_ID,
+            text="\n".join(lines),
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        logger.info("Resumen nocturno 22:00 JST enviado (%s).", today_jst)
+    except Exception as exc:
+        logger.error("Error enviando resumen nocturno: %s", exc)
+
+
+async def daily_closing_reminder(app: Application) -> None:
+    """Aviso proactivo a las 19:00 JST del 18 dic al 2 ene (1h antes de cierres habituales)."""
+    today_jst = datetime.now(JST).date()
+    if not (date(2026, 12, 18) <= today_jst <= date(2027, 1, 2)):
+        return
+    if not ALLOWED_USER_ID:
+        return
+
+    try:
+        await app.bot.send_message(
+            chat_id=ALLOWED_USER_ID,
+            text=(
+                "*Aviso de cierre (19:00 JST):* Muchas tiendas de coleccionismo "
+                "(Mandarake, Jungle, Super Potato, Nintendo) cierran a las 20:00 JST. "
+                "Si vas a comprar algo con Tax-Free, ve pasando por caja con tu pasaporte."
+            ),
+            parse_mode=ParseMode.MARKDOWN,
+        )
+    except Exception as exc:
+        logger.error("Error enviando aviso de cierre 19:00 JST: %s", exc)
+
+
+async def send_db_backup(app: Application) -> None:
+    """Envía una copia de hunter.db al usuario por Telegram."""
+    if not ALLOWED_USER_ID or not DB_PATH.exists():
+        return
+    stamp = datetime.now(JST).strftime("%Y-%m-%d_%H%M")
+    try:
+        with DB_PATH.open("rb") as f:
+            await app.bot.send_document(
+                chat_id=ALLOWED_USER_ID,
+                document=f,
+                filename=f"hunter_backup_{stamp}.db",
+                caption=f"*Backup automático SQLite* ({stamp} JST)",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+        logger.info("Backup SQLite enviado por Telegram (%s).", stamp)
+    except Exception as exc:
+        logger.error("Error enviando backup SQLite: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Handlers de Comandos y Callbacks
+# ---------------------------------------------------------------------------
+@restricted
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Mensaje de bienvenida y guía rápida de comandos."""
+    text = (
+        "*Japan Collector Hunter Bot activo*\n"
+        "Especializado en caza de *Bakugan/BakuTech* y *Nintendo*.\n\n"
+        "*Evaluación y Wishlist:*\n"
+        "• `/p <nombre> <yenes>` o `<nombre> <yenes>` — Evalúa precio, EUR, Tax-Free, links de mercado y botones rápidos.\n"
+        "• `/add <cat> [CIB|Suelto|Junk] <nombre> <max_jpy>` — Añade objetivo.\n"
+        "• `/comprado <id_o_nombre> <pagado_jpy>` — Registra compra y actualiza presupuesto.\n"
+        "• `/lista` — Pendientes y presupuesto restante.\n"
+        "• `/comprados` — Historial de artículos ya comprados.\n"
+        "• `/presupuesto [eur]` — Consulta o cambia tu presupuesto en EUR.\n"
+        "• `/borrar <id>` — Elimina un artículo.\n\n"
+        "*Ruta, Tiendas y Utilidades:*\n"
+        "• `/hoy [YYYY-MM-DD]` — Itinerario, tiendas y avisos del día.\n"
+        "• `/tiendas [ciudad]` — Tiendas clave por ciudad (Osaka, Kioto, Kanazawa, Nagano, Tokio).\n"
+        "• `/comparar <nombre>` — Enlaces de comparativa en JPFans, Mandarake, Suruga-ya, Mercari y Yahoo.\n"
+        "• `/recordatorio <30m|2h|HH:MM> <texto>` — Programa una alerta puntual en hora JST.\n"
+        "• `/japones` — Glosario rápido para etiquetas de tiendas japonesas.\n"
+        "• `/backup` — Descarga copia de seguridad de tu base de datos.\n"
+        "• *Enviar ubicación* — Las 3 tiendas más cercanas con enlace a Maps."
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /p <nombre> <yenes>."""
+    args = context.args
+    if not args or len(args) < 2:
+        await update.message.reply_text(
+            "Uso: `/p <nombre> <yenes>`\nEjemplo: `/p Flare Dragaon 4800`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    price_jpy = parse_yen_amount(args[-1])
+    if price_jpy is None:
+        await update.message.reply_text("El último parámetro debe ser un precio válido en yenes (ej. `4800`).")
+        return
+
+    query_name = " ".join(args[:-1]).strip()
+    reply, markup = await build_price_reply_and_keyboard(query_name, price_jpy, context)
+    await update.message.reply_text(
+        reply,
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
+
+
+@restricted
+async def handle_direct_price_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Permite escribir directamente '<nombre> <yenes>' sin usar /p."""
+    text = (update.message.text or "").strip()
+    match = re.match(r"^(.+?)\s+([¥￥]?\d[\d,\.]*\s*(?:jpy|yenes|yen)?)$", text, re.IGNORECASE)
+    if not match:
+        await update.message.reply_text(
+            "No entendí el formato. Para evaluar escribe `<nombre> <yenes>` "
+            "(ej. `GameBoy Micro 15000`) o `/start` para ver comandos.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    query_name = match.group(1).strip()
+    price_jpy = parse_yen_amount(match.group(2))
+    if price_jpy is None:
+        await update.message.reply_text("Introduce un importe válido en yenes.")
+        return
+
+    reply, markup = await build_price_reply_and_keyboard(query_name, price_jpy, context)
+    await update.message.reply_text(
+        reply,
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
+
+
+@restricted
+async def handle_inline_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Gestiona pulsaciones de botones inline (compra rápida o añadir rápido)."""
+    query = update.callback_query
+    await query.answer()
+    data = query.data or ""
+
+    if data.startswith("qbuy:"):
+        _, item_id_str, price_str = data.split(":", 2)
+        ok, msg = await mark_item_purchased(int(item_id_str), int(price_str))
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+        return
+
+    if data.startswith("qadd:"):
+        _, category, token = data.split(":", 2)
+        pending_adds = context.user_data.get("pending_adds", {})
+        info = pending_adds.pop(token, None)
+        if not info:
+            await query.message.reply_text("Esa acción expiró. Usa `/add` manualmente.", parse_mode=ParseMode.MARKDOWN)
+            return
+
+        now_iso = datetime.now(JST).isoformat()
+        with get_db_connection() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO wishlist (category, name, condition, max_price_jpy, created_at)
+                VALUES (?, ?, 'Cualquiera', ?, ?)
+                """,
+                (category, info["name"], info["price"], now_iso),
+            )
+            conn.commit()
+            item_id = cur.lastrowid
+
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text(
+            f"*Añadido a wishlist:* `#{item_id}` [{category}] *{info['name']}* — Máx: {format_jpy(info['price'])}",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+
+@restricted
+async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /add <categoria> [CIB|Suelto|Junk] <nombre> <precio_max_jpy>."""
+    args = context.args
+    if not args or len(args) < 3:
+        await update.message.reply_text(
+            "Uso: `/add <categoría> [CIB|Suelto|Junk] <nombre> <max_jpy>`\n"
+            "Ejemplos:\n"
+            "• `/add BakuTech Flare Dragaon 5000`\n"
+            "• `/add Nintendo CIB Pokemon Esmeralda 12000`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    category = args[0].strip()
+    max_price_jpy = parse_yen_amount(args[-1])
+    if max_price_jpy is None:
+        await update.message.reply_text("El precio máximo debe ser un entero positivo en yenes.")
+        return
+
+    middle = list(args[1:-1])
+    condition = "Cualquiera"
+    if len(middle) >= 2 and middle[0].lower() in VALID_CONDITIONS:
+        condition = VALID_CONDITIONS[middle[0].lower()]
+        middle = middle[1:]
+
+    name = " ".join(middle).strip()
+    if not name:
+        await update.message.reply_text("Debes indicar el nombre del artículo.")
+        return
+
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO wishlist (category, name, condition, max_price_jpy, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (category, name, condition, max_price_jpy, now_iso),
+        )
+        conn.commit()
+        item_id = cursor.lastrowid
+
+    rate, _, _ = await get_jpy_to_eur_rate()
+    await update.message.reply_text(
+        f"*Añadido a la wishlist*\n"
+        f"• ID: `#{item_id}`\n"
+        f"• Categoría: *{category}* | Estado: *{condition}*\n"
+        f"• Artículo: *{name}*\n"
+        f"• Máximo: {format_jpy(max_price_jpy)} (~{max_price_jpy * rate:.2f} €)",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
+async def cmd_purchased(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /comprado <id_o_nombre> <precio_pagado_jpy>."""
+    args = context.args
+    if not args or len(args) < 2:
+        await update.message.reply_text(
+            "Uso: `/comprado <id_o_nombre> <precio_pagado_jpy>`\n"
+            "Ejemplo: `/comprado 1 4200` o `/comprado Flare Dragaon 4200`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    paid_jpy = parse_yen_amount(args[-1])
+    if paid_jpy is None:
+        await update.message.reply_text("El precio pagado debe ser un entero positivo en yenes.")
+        return
+
+    target = " ".join(args[:-1]).strip()
+    item_id = None
+
+    if target.lstrip("#").isdigit():
+        item_id = int(target.lstrip("#"))
+    else:
+        found = fuzzy_find_wishlist_item(target, include_purchased=False)
+        if found is not None:
+            item_id = int(found["id"])
+
+    if item_id is None:
+        await update.message.reply_text(
+            f"No encontré ningún artículo pendiente que coincida con `{target}`.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    _, msg = await mark_item_purchased(item_id, paid_jpy)
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /lista: muestra pendientes y gasto acumulado."""
+    rate, _, _ = await get_jpy_to_eur_rate()
+
+    with get_db_connection() as conn:
+        pending = conn.execute(
+            "SELECT * FROM wishlist WHERE purchased = 0 ORDER BY category, id"
+        ).fetchall()
+
+    budget = get_budget_summary()
+    lines = ["*Wishlist pendiente:*"]
+    if not pending:
+        lines.append("_No tienes artículos pendientes. Usa `/add` para añadir objetivos._")
+    else:
+        for row in pending:
+            max_jpy = int(row["max_price_jpy"])
+            cond = row["condition"] if row["condition"] != "Cualquiera" else ""
+            cond_tag = f" ({cond})" if cond else ""
+            lines.append(
+                f"• `#{row['id']}` *[{row['category']}]* {row['name']}{cond_tag} — "
+                f"Máx: *{format_jpy(max_jpy)}* (~{max_jpy * rate:.2f} €)"
+            )
+
+    lines.append(
+        f"\n*Resumen de gastos ({budget['count_bought']} comprados):*\n"
+        f"• Gastado: *{format_jpy(budget['total_jpy'])}* (*{budget['total_eur']:.2f} €*)\n"
+        f"• Restante: *{budget['remaining_eur']:.2f} €* / {budget['budget_eur']:.2f} €"
+    )
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_bought_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /comprados: lista los artículos ya adquiridos."""
+    with get_db_connection() as conn:
+        bought = conn.execute(
+            "SELECT * FROM wishlist WHERE purchased = 1 ORDER BY purchased_at DESC"
+        ).fetchall()
+
+    if not bought:
+        await update.message.reply_text("Todavía no has registrado ninguna compra.")
+        return
+
+    budget = get_budget_summary()
+    lines = [f"*Historial de compras ({len(bought)}):*"]
+    for row in bought:
+        paid_jpy = int(row["paid_price_jpy"] or 0)
+        paid_eur = float(row["paid_price_eur"] or 0.0)
+        lines.append(
+            f"• `#{row['id']}` *[{row['category']}]* {row['name']} — "
+            f"*{format_jpy(paid_jpy)}* ({paid_eur:.2f} €)"
+        )
+
+    lines.append(
+        f"\n*Total gastado:* {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*) | "
+        f"*Restante:* {budget['remaining_eur']:.2f} €"
+    )
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_budget(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /presupuesto [eur]: consulta o actualiza el presupuesto total."""
+    if not context.args:
+        b = get_budget_summary()
+        await update.message.reply_text(
+            f"*Presupuesto actual:* {b['budget_eur']:.2f} €\n"
+            f"• Gastado: {format_jpy(b['total_jpy'])} ({b['total_eur']:.2f} €)\n"
+            f"• Restante: *{b['remaining_eur']:.2f} €*\n\n"
+            "Para cambiarlo usa: `/presupuesto <nuevo_importe_eur>` (ej. `/presupuesto 1500`)",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    raw = context.args[0].replace(",", ".").replace("€", "").strip()
+    try:
+        new_budget = float(raw)
+    except ValueError:
+        await update.message.reply_text("Introduce un importe válido en euros (ej. `/presupuesto 1500`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    if new_budget <= 0:
+        await update.message.reply_text("El presupuesto debe ser mayor que 0.")
+        return
+
+    set_budget_eur(new_budget)
+    b = get_budget_summary()
+    await update.message.reply_text(
+        f"*Presupuesto actualizado:* *{b['budget_eur']:.2f} €*\n"
+        f"• Gastado: {b['total_eur']:.2f} €\n"
+        f"• *Restante:* *{b['remaining_eur']:.2f} €*",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
+async def cmd_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /borrar <id>."""
+    if not context.args or not context.args[0].lstrip("#").isdigit():
+        await update.message.reply_text("Uso: `/borrar <id>`", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    item_id = int(context.args[0].lstrip("#"))
+    with get_db_connection() as conn:
+        cur = conn.execute("DELETE FROM wishlist WHERE id = ?", (item_id,))
+        conn.commit()
+
+    if cur.rowcount == 0:
+        await update.message.reply_text(f"No existe ningún artículo con ID `#{item_id}`.", parse_mode=ParseMode.MARKDOWN)
+    else:
+        await update.message.reply_text(f"Artículo `#{item_id}` eliminado.", parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_today(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /hoy [YYYY-MM-DD]."""
+    target = datetime.now(JST).date()
+    if context.args:
+        try:
+            target = date.fromisoformat(context.args[0])
+        except ValueError:
+            await update.message.reply_text("Formato inválido. Usa `YYYY-MM-DD`.", parse_mode=ParseMode.MARKDOWN)
+            return
+
+    await update.message.reply_text(
+        build_daily_summary(target),
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=True,
+    )
+
+
+@restricted
+async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /tiendas [ciudad]: lista tiendas de una ciudad."""
+    stores = load_json_file(STORES_PATH)
+    cities = sorted({s["city"] for s in stores})
+
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/tiendas <ciudad>`\nCiudades disponibles: " + ", ".join(f"`{c}`" for c in cities),
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    query_city = " ".join(context.args).strip().lower()
+    matched = [s for s in stores if query_city in s["city"].lower()]
+    if not matched:
+        await update.message.reply_text(
+            f"No hay tiendas para `{query_city}`. Ciudades: {', '.join(cities)}",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    today_jst = datetime.now(JST).date()
+    lines = [f"*Tiendas en {matched[0]['city']} ({today_jst.strftime('%d/%m')}):*"]
+    for s in matched:
+        is_open, status_label = get_store_status_for_date(s, today_jst)
+        tag = "[ABIERTA]" if is_open else "[CERRADA]"
+        maps_url = s.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(s['name'] + ' ' + s['city'] + ' Japan')}"
+        lines.append(
+            f"\n• {tag} *{s['name']}*\n"
+            f"  Estado hoy: {status_label} | [Mapa]({maps_url})\n"
+            f"  _{s.get('notes', '')}_"
+        )
+    await update.message.reply_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=True,
+    )
+
+
+@restricted
+async def cmd_japanese_glossary(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /japones: glosario de etiquetas en tiendas de segunda mano."""
+    text = (
+        "*Glosario de Coleccionismo en Tiendas*\n\n"
+        "• *未開封* (Mikaifu) — Precintado / Sin abrir\n"
+        "• *完品* (Kanpin) — Completo (CIB: caja, manual y pieza)\n"
+        "• *箱説あり* (Hakosetsu ari) — Con caja y manual\n"
+        "• *箱なし / 本体のみ* — Sin caja / Solo unidad suelta\n"
+        "• *美品* (Bihin) — Muy buen estado\n"
+        "• *動作確認済み* — Probado y funciona\n"
+        "• *ジャンク* (Junk) — Sin garantía / para piezas o revisar\n"
+        "• *税込* (Zeikomi) — Con impuestos incluidos\n"
+        "• *免税* (Menzei) — Tax-Free (compras ≥ 5.000 ¥ con pasaporte)"
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_compare(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /comparar <nombre>: enlaces rápidos de comparativa incluyendo JPFans."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/comparar <nombre>`\nEjemplo: `/comparar Bakugan Flare Dragaon`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    query_name = " ".join(context.args).strip()
+    urls = market_search_urls(query_name)
+    text = (
+        f"*Comparativa de mercado JP para:* `{query_name}`\n\n"
+        f"• [JPFans (Proxy Mercari/Yahoo/Rakuten)]({urls['jpfans']})\n"
+        f"• [Mandarake]({urls['mandarake']})\n"
+        f"• [Suruga-ya]({urls['surugaya']})\n"
+        f"• [Mercari JP]({urls['mercari']})\n"
+        f"• [Yahoo! Auctions JP]({urls['yahoo_auctions']})"
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN, disable_web_page_preview=True)
+
+
+async def _send_custom_reminder(app: Application, text: str) -> None:
+    """Envía un recordatorio puntual programado por el usuario."""
+    try:
+        await app.bot.send_message(
+            chat_id=ALLOWED_USER_ID,
+            text=f"*Recordatorio:* {text}",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+    except Exception as exc:
+        logger.error("Error enviando recordatorio personalizado: %s", exc)
+
+
+@restricted
+async def cmd_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /recordatorio <30m|2h|HH:MM> <mensaje>."""
+    if not context.args or len(context.args) < 2:
+        await update.message.reply_text(
+            "Uso: `/recordatorio <tiempo> <mensaje>`\n"
+            "Ejemplos:\n"
+            "• `/recordatorio 30m Revisar vitrina de Mandarake`\n"
+            "• `/recordatorio 2h Volver a Suruga-ya`\n"
+            "• `/recordatorio 14:30 Ir a Nintendo Osaka`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    when_raw = context.args[0].strip().lower()
+    msg_text = " ".join(context.args[1:]).strip()
+    now_jst = datetime.now(JST)
+    run_at = None
+
+    m_rel = re.match(r"^(\d+)(m|min|h)$", when_raw)
+    m_abs = re.match(r"^(\d{1,2}):(\d{2})$", when_raw)
+
+    if m_rel:
+        val = int(m_rel.group(1))
+        unit = m_rel.group(2)
+        delta = timedelta(minutes=val) if unit in ("m", "min") else timedelta(hours=val)
+        run_at = now_jst + delta
+    elif m_abs:
+        hh, mm = int(m_abs.group(1)), int(m_abs.group(2))
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            candidate = now_jst.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if candidate <= now_jst:
+                candidate += timedelta(days=1)
+            run_at = candidate
+
+    if run_at is None:
+        await update.message.reply_text(
+            "Formato de tiempo inválido. Usa `30m`, `2h` o `HH:MM` (hora JST).",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    scheduler.add_job(
+        _send_custom_reminder,
+        trigger=DateTrigger(run_date=run_at, timezone=JST),
+        args=[context.application, msg_text],
+        id=f"rem_{uuid.uuid4().hex[:8]}",
+    )
+    await update.message.reply_text(
+        f"Recordatorio programado para el *{run_at.strftime('%d/%m %H:%M JST')}*: _{msg_text}_",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
+async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /backup: envía hunter.db al usuario bajo demanda."""
+    if not DB_PATH.exists():
+        await update.message.reply_text("Aún no existe la base de datos.")
+        return
+    await send_db_backup(context.application)
+
+
+@restricted
+async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Calcula las 3 tiendas más cercanas usando Haversine al recibir ubicación."""
+    loc = update.message.location
+    if not loc:
+        return
+
+    stores = load_json_file(STORES_PATH)
+    if not stores:
+        await update.message.reply_text("No se encontraron tiendas en `stores.json`.")
+        return
+
+    ranked = sorted(
+        ((haversine_km(loc.latitude, loc.longitude, s["lat"], s["lon"]), s) for s in stores),
+        key=lambda x: x[0],
+    )[:3]
+
+    today_jst = datetime.now(JST).date()
+    lines = [f"*Las 3 tiendas más cercanas a tu ubicación ({today_jst.strftime('%d/%m')}):*"]
+    for idx, (dist_km, store) in enumerate(ranked, start=1):
+        is_open, status_label = get_store_status_for_date(store, today_jst)
+        tag = "[ABIERTA]" if is_open else "[CERRADA]"
+        maps_url = store.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(store['name'] + ' ' + store['city'] + ' Japan')}"
+        lines.append(
+            f"\n{idx}. {tag} *{store['name']}* ({store['city']})\n"
+            f"   Distancia: *{format_distance(dist_km)}*\n"
+            f"   Hoy: {status_label}\n"
+            f"   [Abrir en Google Maps]({maps_url})\n"
+            f"   _{store.get('notes', '')}_"
+        )
+
+    await update.message.reply_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=True,
+    )
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Manejador global de errores para evitar que el polling se detenga."""
+    logger.error("Excepción no controlada: %s", context.error, exc_info=context.error)
+
+
+# ---------------------------------------------------------------------------
+# Ciclo de vida de la aplicación y APScheduler
+# ---------------------------------------------------------------------------
+scheduler = AsyncIOScheduler(timezone=JST)
+
+
+async def post_init(application: Application) -> None:
+    """Arranca APScheduler y envía notificación de arranque."""
+    scheduler.add_job(
+        daily_morning_alert,
+        trigger=CronTrigger(hour=8, minute=0, timezone=JST),
+        args=[application],
+        id="daily_morning_alert",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        daily_evening_summary,
+        trigger=CronTrigger(hour=22, minute=0, timezone=JST),
+        args=[application],
+        id="daily_evening_summary",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        daily_closing_reminder,
+        trigger=CronTrigger(hour=19, minute=0, timezone=JST),
+        args=[application],
+        id="daily_closing_reminder",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        send_db_backup,
+        trigger=CronTrigger(day="*/2", hour=23, minute=30, timezone=JST),
+        args=[application],
+        id="auto_db_backup",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.start()
+    logger.info("APScheduler iniciado en %s (08:00 y 22:00 JST, backup cada 2 días).", JST)
+
+    if ALLOWED_USER_ID:
+        try:
+            now_str = datetime.now(JST).strftime("%d/%m %H:%M JST")
+            await application.bot.send_message(
+                chat_id=ALLOWED_USER_ID,
+                text=f"*Japan Hunter Bot iniciado* ({now_str})",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+        except Exception as exc:
+            logger.warning("No se pudo enviar aviso de arranque: %s", exc)
+
+
+async def post_shutdown(application: Application) -> None:
+    """Detiene APScheduler limpiamente."""
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
+def main() -> None:
+    if not TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("Falta la variable de entorno TELEGRAM_BOT_TOKEN")
+    if ALLOWED_USER_ID <= 0:
+        raise RuntimeError("Falta o es inválida la variable de entorno ALLOWED_USER_ID")
+
+    init_db()
+
+    app = (
+        Application.builder()
+        .token(TELEGRAM_BOT_TOKEN)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
+
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("help", cmd_start))
+    app.add_handler(CommandHandler("p", cmd_price))
+    app.add_handler(CommandHandler("add", cmd_add))
+    app.add_handler(CommandHandler("comprado", cmd_purchased))
+    app.add_handler(CommandHandler("lista", cmd_list))
+    app.add_handler(CommandHandler("comprados", cmd_bought_history))
+    app.add_handler(CommandHandler("presupuesto", cmd_budget))
+    app.add_handler(CommandHandler("borrar", cmd_delete))
+    app.add_handler(CommandHandler("hoy", cmd_today))
+    app.add_handler(CommandHandler("tiendas", cmd_stores))
+    app.add_handler(CommandHandler("comparar", cmd_compare))
+    app.add_handler(CommandHandler("recordatorio", cmd_reminder))
+    app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
+    app.add_handler(CommandHandler("backup", cmd_backup))
+    app.add_handler(CallbackQueryHandler(handle_inline_callback))
+    app.add_handler(MessageHandler(filters.LOCATION, handle_location))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_direct_price_text))
+    app.add_error_handler(error_handler)
+
+    logger.info("Iniciando Japan Hunter Bot en modo long polling (ALLOWED_USER_ID=%s)...", ALLOWED_USER_ID)
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()

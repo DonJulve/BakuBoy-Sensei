@@ -1,0 +1,41 @@
+services:
+  japan-hunter-bot:
+    build: .
+    container_name: japan-hunter-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=${TZ:-Asia/Tokyo}
+    volumes:
+      - ./data:/app/data
+      - ./stores.json:/app/stores.json:ro
+      - ./itinerary.json:/app/itinerary.json:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  japan-hunter-web:
+    build: .
+    container_name: japan-hunter-web
+    command: ["uvicorn", "web:app", "--host", "0.0.0.0", "--port", "8080"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=${TZ:-Asia/Tokyo}
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+      - ./stores.json:/app/stores.json:ro
+      - ./itinerary.json:/app/itinerary.json:ro
+    depends_on:
+      - japan-hunter-bot
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

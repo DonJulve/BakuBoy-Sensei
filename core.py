@@ -1,0 +1,484 @@
+"""
+Módulo compartido para Japan Collector Hunter (Bot + Web Dashboard).
+Contiene configuración, SQLite (WAL), caché FX resiliente, búsqueda difusa,
+cálculo Tax-Free, geofencing Haversine y utilidades de itinerario.
+"""
+
+import difflib
+import json
+import logging
+import math
+import os
+import re
+import sqlite3
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+logger = logging.getLogger("japan-hunter-core")
+
+JST = ZoneInfo(os.getenv("TZ", "Asia/Tokyo"))
+
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+ALLOWED_USER_ID = int(os.getenv("ALLOWED_USER_ID", "0"))
+BUDGET_EUR = float(os.getenv("BUDGET_EUR", "1000"))
+WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "hunter.db")))
+STORES_PATH = Path(os.getenv("STORES_PATH", str(BASE_DIR / "stores.json")))
+ITINERARY_PATH = Path(os.getenv("ITINERARY_PATH", str(BASE_DIR / "itinerary.json")))
+
+FX_API_URL = "https://open.er-api.com/v6/latest/JPY"
+FX_CACHE_TTL = timedelta(hours=6)
+DEFAULT_FALLBACK_RATE = 0.0061
+
+VALID_CONDITIONS = {"cib": "CIB", "suelto": "Suelto", "junk": "Junk", "cualquiera": "Cualquiera"}
+
+_fx_memory_cache: dict[str, Any] = {
+    "rate": None,
+    "fetched_at": None,
+}
+
+
+# ---------------------------------------------------------------------------
+# Base de Datos SQLite (modo WAL para concurrencia Bot + Web)
+# ---------------------------------------------------------------------------
+def get_db_connection() -> sqlite3.Connection:
+    """Abre conexión SQLite con WAL y row_factory habilitado."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    return conn
+
+
+def init_db() -> None:
+    """Inicializa tablas y aplica migraciones ligeras si son necesarias."""
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wishlist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                name TEXT NOT NULL,
+                condition TEXT NOT NULL DEFAULT 'Cualquiera',
+                max_price_jpy INTEGER NOT NULL,
+                purchased INTEGER NOT NULL DEFAULT 0,
+                paid_price_jpy INTEGER,
+                paid_price_eur REAL,
+                created_at TEXT NOT NULL,
+                purchased_at TEXT
+            )
+            """
+        )
+        # Migración por si existía la tabla sin columna 'condition'
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(wishlist)").fetchall()}
+        if "condition" not in cols:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN condition TEXT NOT NULL DEFAULT 'Cualquiera'")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fx_cache (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                rate REAL NOT NULL,
+                fetched_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    logger.info("Base de datos SQLite lista en %s", DB_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Tipo de Cambio JPY -> EUR (caché 6h + fallback resiliente)
+# ---------------------------------------------------------------------------
+async def get_jpy_to_eur_rate() -> tuple[float, bool, str]:
+    """Devuelve (rate_jpy_to_eur, is_fallback, source_note)."""
+    now = datetime.now(JST)
+
+    mem_rate = _fx_memory_cache.get("rate")
+    mem_time = _fx_memory_cache.get("fetched_at")
+    if mem_rate and mem_time and (now - mem_time) < FX_CACHE_TTL:
+        return mem_rate, False, f"caché ({mem_time.strftime('%H:%M JST')})"
+
+    db_rate: Optional[float] = None
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute("SELECT rate, fetched_at FROM fx_cache WHERE id = 1").fetchone()
+            if row:
+                db_rate = float(row["rate"])
+                db_time = datetime.fromisoformat(row["fetched_at"])
+                if (now - db_time) < FX_CACHE_TTL:
+                    _fx_memory_cache["rate"] = db_rate
+                    _fx_memory_cache["fetched_at"] = db_time
+                    return db_rate, False, f"caché DB ({db_time.strftime('%H:%M JST')})"
+    except Exception as exc:
+        logger.error("Error leyendo fx_cache: %s", exc)
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(FX_API_URL)
+            resp.raise_for_status()
+            payload = resp.json()
+
+        if payload.get("result") != "success" or "EUR" not in payload.get("rates", {}):
+            raise ValueError(f"Respuesta inesperada de API FX: {payload}")
+
+        rate = float(payload["rates"]["EUR"])
+        _fx_memory_cache["rate"] = rate
+        _fx_memory_cache["fetched_at"] = now
+
+        try:
+            with get_db_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO fx_cache (id, rate, fetched_at)
+                    VALUES (1, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        rate = excluded.rate,
+                        fetched_at = excluded.fetched_at
+                    """,
+                    (rate, now.isoformat()),
+                )
+                conn.commit()
+        except Exception as db_exc:
+            logger.error("Error guardando fx_cache: %s", db_exc)
+
+        return rate, False, "API en vivo"
+
+    except Exception as exc:
+        logger.warning("Fallo API divisa (%s). Usando fallback.", exc)
+        if mem_rate:
+            return mem_rate, True, "caché expirada (API caída)"
+        if db_rate:
+            return db_rate, True, "caché DB expirada (API caída)"
+        return DEFAULT_FALLBACK_RATE, True, "tasa fija de respaldo (API caída)"
+
+
+# ---------------------------------------------------------------------------
+# Utilidades de Formato, Búsqueda Difusa y Mercado
+# ---------------------------------------------------------------------------
+def parse_yen_amount(raw: str) -> Optional[int]:
+    """Limpia y convierte una cadena de precio en yenes a entero positivo."""
+    cleaned = re.sub(r"[¥￥,\.\s]|jpy|yenes|yen", "", raw.strip(), flags=re.IGNORECASE)
+    if not cleaned.isdigit():
+        return None
+    val = int(cleaned)
+    return val if val > 0 else None
+
+
+def format_jpy(amount: int) -> str:
+    """Formatea enteros en yenes con separador de miles."""
+    return f"{amount:,}".replace(",", ".") + " ¥"
+
+
+def market_search_urls(query: str) -> dict[str, str]:
+    """Genera enlaces directos de búsqueda en tiendas y portales de coleccionismo japoneses."""
+    q = quote_plus(query.strip())
+    return {
+        "mandarake": f"https://order.mandarake.co.jp/order/listPage/list?keyword={q}",
+        "surugaya": f"https://www.suruga-ya.jp/search?category=&search_word={q}",
+        "mercari": f"https://jp.mercari.com/search?keyword={q}",
+        "yahoo_auctions": f"https://auctions.yahoo.co.jp/search/search?p={q}",
+        "jpfans": f"https://www.jpfans.com/search?keyword={q}",
+    }
+
+
+def fuzzy_find_wishlist_item(
+    query: str, include_purchased: bool = False
+) -> Optional[sqlite3.Row]:
+    """Busca el mejor candidato en la wishlist por subcadena y similitud difusa."""
+    q_norm = " ".join(query.lower().split())
+    if not q_norm:
+        return None
+
+    sql = "SELECT * FROM wishlist"
+    if not include_purchased:
+        sql += " WHERE purchased = 0"
+
+    with get_db_connection() as conn:
+        rows = conn.execute(sql).fetchall()
+
+    best_row = None
+    best_score = 0.0
+
+    for row in rows:
+        name_norm = " ".join(row["name"].lower().split())
+        cat_norm = " ".join(row["category"].lower().split())
+
+        if q_norm == name_norm:
+            score = 1.0
+        elif q_norm in name_norm or name_norm in q_norm:
+            ratio = difflib.SequenceMatcher(None, q_norm, name_norm).ratio()
+            score = max(0.80, ratio)
+        else:
+            ratio_name = difflib.SequenceMatcher(None, q_norm, name_norm).ratio()
+            ratio_full = difflib.SequenceMatcher(None, q_norm, f"{cat_norm} {name_norm}").ratio()
+            q_tokens = set(q_norm.split())
+            n_tokens = set(name_norm.split())
+            token_overlap = len(q_tokens & n_tokens) / max(len(q_tokens), 1)
+            score = max(ratio_name, ratio_full, token_overlap * 0.85)
+
+        if row["purchased"] == 0:
+            score += 0.02
+
+        if score > best_score:
+            best_score = score
+            best_row = row
+
+    return best_row if best_score >= 0.45 else None
+
+
+async def evaluate_price_data(query_name: str, price_jpy: int) -> dict[str, Any]:
+    """Calcula todos los datos de evaluación de un precio frente a la wishlist."""
+    rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
+    price_eur = round(price_jpy * rate, 2)
+    tax_free_applies = price_jpy >= 5000
+    tax_free_jpy = int(round(price_jpy / 1.10)) if tax_free_applies else None
+    tax_free_eur = round(tax_free_jpy * rate, 2) if tax_free_jpy is not None else None
+
+    item = fuzzy_find_wishlist_item(query_name, include_purchased=True)
+    verdict_code = "not_found"
+    verdict_label = "No encontrado en wishlist"
+    tax_free_saves_budget = False
+
+    if item is not None:
+        max_jpy = int(item["max_price_jpy"])
+        if price_jpy <= max_jpy * 0.85:
+            verdict_code = "bargain"
+            verdict_label = "[CHOLLO] (por debajo del 85% de tu máximo)"
+        elif price_jpy <= max_jpy:
+            verdict_code = "fair"
+            verdict_label = "[PRECIO JUSTO] (dentro de tu máximo)"
+        else:
+            diff_pct = ((price_jpy - max_jpy) / max_jpy) * 100
+            verdict_code = "expensive"
+            verdict_label = f"[CARO] (+{diff_pct:.1f}% sobre tu máximo)"
+            if tax_free_jpy is not None and tax_free_jpy <= max_jpy:
+                tax_free_saves_budget = True
+
+    return {
+        "query": query_name,
+        "price_jpy": price_jpy,
+        "price_eur": price_eur,
+        "rate": rate,
+        "is_fallback": is_fallback,
+        "fx_source": fx_source,
+        "tax_free_applies": tax_free_applies,
+        "tax_free_jpy": tax_free_jpy,
+        "tax_free_eur": tax_free_eur,
+        "item": dict(item) if item is not None else None,
+        "verdict_code": verdict_code,
+        "verdict_label": verdict_label,
+        "tax_free_saves_budget": tax_free_saves_budget,
+        "market_urls": market_search_urls(query_name),
+    }
+
+
+def get_budget_eur() -> float:
+    """Obtiene el presupuesto en EUR desde SQLite (o BUDGET_EUR de .env por defecto)."""
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'budget_eur'").fetchone()
+            if row:
+                return float(row["value"])
+    except Exception as exc:
+        logger.error("Error leyendo budget_eur de settings: %s", exc)
+    return BUDGET_EUR
+
+
+def set_budget_eur(amount: float) -> None:
+    """Guarda un nuevo presupuesto en EUR en SQLite."""
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO settings (key, value)
+            VALUES ('budget_eur', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (f"{amount:.2f}",),
+        )
+        conn.commit()
+
+
+def get_budget_summary() -> dict[str, Any]:
+    """Devuelve estadísticas de gasto y presupuesto restante."""
+    budget_eur = get_budget_eur()
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS count_bought,
+                   COALESCE(SUM(paid_price_jpy), 0) AS total_jpy,
+                   COALESCE(SUM(paid_price_eur), 0.0) AS total_eur
+            FROM wishlist
+            WHERE purchased = 1
+            """
+        ).fetchone()
+    total_jpy = int(row["total_jpy"])
+    total_eur = round(float(row["total_eur"]), 2)
+    remaining_eur = round(budget_eur - total_eur, 2)
+    return {
+        "count_bought": int(row["count_bought"]),
+        "total_jpy": total_jpy,
+        "total_eur": total_eur,
+        "budget_eur": budget_eur,
+        "remaining_eur": remaining_eur,
+    }
+
+
+def check_budget_warning(budget: dict[str, Any]) -> Optional[str]:
+    """Devuelve un aviso si el presupuesto restante es <= 0 o <= 20% del total."""
+    rem = budget["remaining_eur"]
+    total = budget["budget_eur"]
+    if rem <= 0:
+        return f"[ALERTA PRESUPUESTO] Has superado tu presupuesto ({rem:.2f} EUR restantes)."
+    if total > 0 and rem <= total * 0.20:
+        return f"[AVISO PRESUPUESTO] Te queda menos del 20% del presupuesto ({rem:.2f} EUR restantes)."
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Geofencing & Itinerario
+# ---------------------------------------------------------------------------
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calcula la distancia geodésica en kilómetros entre dos coordenadas."""
+    earth_radius_km = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(d_lon / 2) ** 2
+    )
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return earth_radius_km * c
+
+
+def format_distance(km: float) -> str:
+    """Formatea distancia en metros (<1 km) o kilómetros."""
+    if km < 1.0:
+        return f"{int(round(km * 1000))} m"
+    return f"{km:.2f} km"
+
+
+def load_json_file(path: Path) -> list[dict[str, Any]]:
+    """Carga un archivo JSON de forma segura."""
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as exc:
+        logger.error("No se pudo cargar %s: %s", path, exc)
+        return []
+
+
+def get_store_status_for_date(store: dict[str, Any], target_date: date) -> tuple[bool, str]:
+    """
+    Comprueba si una tienda abre en target_date usando special_closures y closed_weekdays.
+    Devuelve (is_open, status_text).
+    """
+    iso = target_date.isoformat()
+    special = store.get("special_closures", {})
+    if iso in special:
+        val = str(special[iso]).strip()
+        if val.lower() == "closed":
+            return False, "CERRADA (festivo / cierre especial)"
+        return True, f"ABIERTA ({val})"
+
+    closed_days = store.get("closed_weekdays", [])
+    if target_date.weekday() in closed_days:
+        return False, "CERRADA (día de descanso semanal)"
+
+    return True, f"ABIERTA ({store.get('hours', 'Horario habitual')})"
+
+
+def build_daily_summary(target_date: date) -> str:
+    """Construye el mensaje diario según itinerario, tiendas y avisos críticos."""
+    itinerary = load_json_file(ITINERARY_PATH)
+    stores = load_json_file(STORES_PATH)
+
+    iso_today = target_date.isoformat()
+    current_stop = None
+    for stop in itinerary:
+        if stop["start_date"] <= iso_today <= stop["end_date"]:
+            current_stop = stop
+            break
+
+    lines = [f"*Resumen del Día — {target_date.strftime('%d/%m/%Y')} (JST)*"]
+
+    if current_stop:
+        city = current_stop["city"]
+        lines.append(f"*Ciudad:* {current_stop['label']}")
+        if current_stop.get("notes"):
+            lines.append(f"_{current_stop['notes']}_")
+
+        city_stores = [s for s in stores if s.get("city", "").lower() == city.lower()]
+        if city_stores:
+            lines.append("\n*Tiendas recomendadas hoy:*")
+            for s in city_stores:
+                is_open, status_label = get_store_status_for_date(s, target_date)
+                tag = "[ABIERTA]" if is_open else "[CERRADA]"
+                maps_url = s.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(s['name'] + ' ' + s['city'] + ' Japan')}"
+                lines.append(
+                    f"• {tag} *{s['name']}* — {status_label} — [Mapa]({maps_url})\n"
+                    f"  _{s.get('notes', '')}_"
+                )
+        else:
+            lines.append("\n*Hoy no hay tiendas principales de caza en esta parada.*")
+    else:
+        lines.append("*Fuera de las fechas del itinerario principal (16 dic - 2 ene).*")
+
+    lines.append("\n*Recordatorios críticos:*")
+    lines.append("• Lleva siempre el *pasaporte físico* para solicitar Tax-Free (compras >= 5.000 ¥).")
+
+    if target_date == date(2026, 12, 30):
+        lines.append(
+            "• *AVISO 30 DIC:* ¡Último día con horarios normales antes de los cierres de Fin de Año! "
+            "Prioriza hoy las tiendas especializadas."
+        )
+    elif target_date in (date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2)):
+        lines.append(
+            "• *AVISO AÑO NUEVO (年末年始):* Muchas tiendas tienen horario reducido o están cerradas. "
+            "Comprueba horarios antes de desplazarte."
+        )
+
+    return "\n".join(lines)
+
+
+async def notify_telegram(text: str) -> bool:
+    """Envía una notificación al usuario permitido vía API HTTP de Telegram (usado por la Web)."""
+    if not TELEGRAM_BOT_TOKEN or ALLOWED_USER_ID <= 0:
+        return False
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "chat_id": ALLOWED_USER_ID,
+                    "text": text,
+                    "parse_mode": "Markdown",
+                    "disable_web_page_preview": True,
+                },
+            )
+            return resp.status_code == 200
+    except Exception as exc:
+        logger.warning("No se pudo enviar notificación Telegram desde web: %s", exc)
+        return False
