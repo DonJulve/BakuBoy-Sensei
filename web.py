@@ -22,6 +22,7 @@ from core import (
     STORES_PATH,
     VALID_CONDITIONS,
     WEB_PASSWORD,
+    build_balance_summary,
     build_daily_summary,
     check_budget_warning,
     evaluate_price_data,
@@ -30,10 +31,12 @@ from core import (
     get_db_connection,
     get_jpy_to_eur_rate,
     get_store_status_for_date,
+    get_visited_stores,
     init_db,
     load_json_file,
     notify_telegram,
     set_budget_eur,
+    set_store_visited,
 )
 
 BASE_WEB_DIR = Path(__file__).resolve().parent
@@ -86,6 +89,12 @@ class BudgetUpdate(BaseModel):
     notify_bot: bool = True
 
 
+class StoreVisitPayload(BaseModel):
+    name: str = Field(..., min_length=1)
+    visited: bool
+    notify_bot: bool = True
+
+
 # ---------------------------------------------------------------------------
 # Rutas HTML y API REST
 # ---------------------------------------------------------------------------
@@ -113,11 +122,13 @@ async def api_dashboard():
         ]
 
     today_jst = datetime.now(JST).date()
+    visited = get_visited_stores()
     stores = load_json_file(STORES_PATH)
     for s in stores:
         is_open, status_label = get_store_status_for_date(s, today_jst)
         s["is_open_today"] = is_open
         s["status_today"] = status_label
+        s["visited"] = s["name"] in visited
     itinerary = load_json_file(ITINERARY_PATH)
 
     return {
@@ -228,3 +239,23 @@ async def api_notify_today():
     summary = build_daily_summary(datetime.now(JST).date())
     sent = await notify_telegram(summary)
     return {"ok": sent}
+
+
+@app.post("/api/notify-balance", dependencies=[Depends(verify_auth)])
+async def api_notify_balance():
+    summary = build_balance_summary(datetime.now(JST).date())
+    sent = await notify_telegram(summary)
+    return {"ok": sent}
+
+
+@app.post("/api/stores/visit", dependencies=[Depends(verify_auth)])
+async def api_store_visit(payload: StoreVisitPayload):
+    stores = load_json_file(STORES_PATH)
+    if not any(s.get("name") == payload.name for s in stores):
+        raise HTTPException(status_code=404, detail="Tienda no encontrada")
+
+    set_store_visited(payload.name, payload.visited)
+    if payload.notify_bot:
+        state_txt = "visitada" if payload.visited else "pendiente"
+        await notify_telegram(f"*[Web] Tienda marcada como {state_txt}:* *{payload.name}*")
+    return {"ok": True, "name": payload.name, "visited": payload.visited}

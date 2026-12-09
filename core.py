@@ -102,6 +102,14 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS visited_stores (
+                store_name TEXT PRIMARY KEY,
+                visited_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     logger.info("Base de datos SQLite lista en %s", DB_PATH)
 
@@ -292,6 +300,66 @@ async def evaluate_price_data(query_name: str, price_jpy: int) -> dict[str, Any]
     }
 
 
+def get_visited_stores() -> set[str]:
+    """Devuelve el conjunto de nombres de tiendas marcadas como visitadas."""
+    try:
+        with get_db_connection() as conn:
+            rows = conn.execute("SELECT store_name FROM visited_stores").fetchall()
+            return {row["store_name"] for row in rows}
+    except Exception as exc:
+        logger.error("Error leyendo visited_stores: %s", exc)
+        return set()
+
+
+def set_store_visited(store_name: str, visited: bool) -> bool:
+    """Marca o desmarca una tienda como visitada en SQLite y devuelve el nuevo estado."""
+    with get_db_connection() as conn:
+        if visited:
+            now_iso = datetime.now(JST).isoformat()
+            conn.execute(
+                """
+                INSERT INTO visited_stores (store_name, visited_at)
+                VALUES (?, ?)
+                ON CONFLICT(store_name) DO UPDATE SET visited_at = excluded.visited_at
+                """,
+                (store_name, now_iso),
+            )
+        else:
+            conn.execute("DELETE FROM visited_stores WHERE store_name = ?", (store_name,))
+        conn.commit()
+    return visited
+
+
+def toggle_store_visited(store_name: str) -> bool:
+    """Alterna el estado visitado de una tienda y devuelve el nuevo estado."""
+    is_visited = store_name in get_visited_stores()
+    return set_store_visited(store_name, not is_visited)
+
+
+def fuzzy_find_store(query: str, stores: list[dict]) -> Optional[dict]:
+    """Busca una tienda por coincidencia parcial o similitud difusa sobre su nombre."""
+    q_norm = " ".join(query.lower().split())
+    if not q_norm or not stores:
+        return None
+
+    for s in stores:
+        if q_norm == s["name"].lower():
+            return s
+
+    partial = [s for s in stores if q_norm in s["name"].lower()]
+    if partial:
+        return partial[0]
+
+    best_store = None
+    best_score = 0.0
+    for s in stores:
+        score = SequenceMatcher(None, q_norm, s["name"].lower()).ratio()
+        if score > best_score:
+            best_score = score
+            best_store = s
+    return best_store if best_score >= 0.45 else None
+
+
 def get_budget_eur() -> float:
     """Obtiene el presupuesto en EUR desde SQLite (o BUDGET_EUR de .env por defecto)."""
     try:
@@ -431,10 +499,13 @@ def build_daily_summary(target_date: date) -> str:
 
         city_stores = [s for s in stores if s.get("city", "").lower() == city.lower()]
         if city_stores:
+            visited = get_visited_stores()
             lines.append("\n*Tiendas recomendadas hoy:*")
             for s in city_stores:
                 is_open, status_label = get_store_status_for_date(s, target_date)
                 tag = "[ABIERTA]" if is_open else "[CERRADA]"
+                if s["name"] in visited:
+                    tag += " [VISITADA]"
                 maps_url = s.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(s['name'] + ' ' + s['city'] + ' Japan')}"
                 lines.append(
                     f"• {tag} *{s['name']}* — {status_label} — [Mapa]({maps_url})\n"
@@ -459,6 +530,52 @@ def build_daily_summary(target_date: date) -> str:
             "Comprueba horarios antes de desplazarte."
         )
 
+    return "\n".join(lines)
+
+
+def build_balance_summary(target_date: date) -> str:
+    """Construye el balance de compras del día, gasto acumulado, presupuesto y tiendas visitadas."""
+    iso_prefix = target_date.isoformat()
+    with get_db_connection() as conn:
+        today_items = conn.execute(
+            """
+            SELECT id, category, name, paid_price_jpy, paid_price_eur
+            FROM wishlist
+            WHERE purchased = 1 AND purchased_at LIKE ?
+            ORDER BY purchased_at
+            """,
+            (f"{iso_prefix}%",),
+        ).fetchall()
+        pending_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM wishlist WHERE purchased = 0"
+        ).fetchone()["cnt"]
+
+    budget = get_budget_summary()
+    visited_count = len(get_visited_stores())
+    total_stores = len(load_json_file(STORES_PATH))
+
+    lines = [f"*Balance de Compras — {target_date.strftime('%d/%m/%Y')} (JST)*"]
+
+    if today_items:
+        day_jpy = sum(int(r["paid_price_jpy"] or 0) for r in today_items)
+        day_eur = sum(float(r["paid_price_eur"] or 0.0) for r in today_items)
+        lines.append(f"\n*Compras del día ({len(today_items)}):*")
+        for r in today_items:
+            lines.append(
+                f"• `#{r['id']}` [{r['category']}] {r['name']} — "
+                f"{format_jpy(int(r['paid_price_jpy'] or 0))} ({float(r['paid_price_eur'] or 0.0):.2f} €)"
+            )
+        lines.append(f"*Total del día:* {format_jpy(day_jpy)} ({day_eur:.2f} €)")
+    else:
+        lines.append("\nNo hay compras registradas en esta fecha.")
+
+    lines.append(
+        f"\n*Estado general:*\n"
+        f"• Comprados en total: *{budget['count_bought']}* | Pendientes: *{pending_count}*\n"
+        f"• Gastado total: {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*)\n"
+        f"• Restante: *{budget['remaining_eur']:.2f} €* / {budget['budget_eur']:.2f} €\n"
+        f"• Tiendas visitadas: *{visited_count}* / {total_stores}"
+    )
     return "\n".join(lines)
 
 

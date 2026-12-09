@@ -40,22 +40,26 @@ from core import (
     STORES_PATH,
     TELEGRAM_BOT_TOKEN,
     VALID_CONDITIONS,
+    build_balance_summary,
     build_daily_summary,
     check_budget_warning,
     evaluate_price_data,
     format_distance,
     format_jpy,
+    fuzzy_find_store,
     fuzzy_find_wishlist_item,
     get_budget_summary,
     get_db_connection,
     get_jpy_to_eur_rate,
     get_store_status_for_date,
+    get_visited_stores,
     haversine_km,
     init_db,
     load_json_file,
     market_search_urls,
     parse_yen_amount,
     set_budget_eur,
+    toggle_store_visited,
 )
 
 logging.basicConfig(
@@ -230,48 +234,11 @@ async def daily_evening_summary(app: Application) -> None:
     if not ALLOWED_USER_ID:
         return
 
-    today_prefix = today_jst.isoformat()
-    with get_db_connection() as conn:
-        today_items = conn.execute(
-            """
-            SELECT id, category, name, paid_price_jpy, paid_price_eur
-            FROM wishlist
-            WHERE purchased = 1 AND purchased_at LIKE ?
-            ORDER BY purchased_at
-            """,
-            (f"{today_prefix}%",),
-        ).fetchall()
-        pending_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM wishlist WHERE purchased = 0"
-        ).fetchone()["cnt"]
-
-    budget = get_budget_summary()
-    lines = [f"*Balance de fin de día — {today_jst.strftime('%d/%m/%Y')} (22:00 JST)*"]
-
-    if today_items:
-        day_jpy = sum(int(r["paid_price_jpy"] or 0) for r in today_items)
-        day_eur = sum(float(r["paid_price_eur"] or 0.0) for r in today_items)
-        lines.append(f"\n*Compras de hoy ({len(today_items)}):*")
-        for r in today_items:
-            lines.append(
-                f"• `#{r['id']}` [{r['category']}] {r['name']} — "
-                f"{format_jpy(int(r['paid_price_jpy'] or 0))} ({float(r['paid_price_eur'] or 0.0):.2f} €)"
-            )
-        lines.append(f"*Total hoy:* {format_jpy(day_jpy)} ({day_eur:.2f} €)")
-    else:
-        lines.append("\nHoy no se han registrado compras.")
-
-    lines.append(
-        f"\n*Estado general:*\n"
-        f"• Gastado total: {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*)\n"
-        f"• Restante: *{budget['remaining_eur']:.2f} €* / {budget['budget_eur']:.2f} €\n"
-        f"• Pendientes en wishlist: *{pending_count}*"
-    )
-
+    text = build_balance_summary(today_jst)
     try:
         await app.bot.send_message(
             chat_id=ALLOWED_USER_ID,
-            text="\n".join(lines),
+            text=text,
             parse_mode=ParseMode.MARKDOWN,
         )
         logger.info("Resumen nocturno 22:00 JST enviado (%s).", today_jst)
@@ -355,7 +322,7 @@ async def cmd_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     args = context.args
     if not args or len(args) < 2:
         await update.message.reply_text(
-            "Uso: `/p <nombre> <yenes>`\nEjemplo: `/p Flare Dragaon 4800`",
+            "Uso: `/p <nombre> <yenes>`\nEjemplo: `/p Helios MK 2 4800`",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -403,12 +370,63 @@ async def handle_direct_price_text(update: Update, context: ContextTypes.DEFAULT
     )
 
 
+def _build_store_visit_keyboard(
+    store_indices: list[int], stores: list[dict], visited: set[str]
+) -> InlineKeyboardMarkup:
+    """Construye botones inline para marcar o desmarcar tiendas como visitadas."""
+    rows = []
+    for idx in store_indices:
+        name = stores[idx]["name"]
+        label = f"✅ Visitada: {name}" if name in visited else f"Marcar visitada: {name}"
+        rows.append([InlineKeyboardButton(label, callback_data=f"visit:{idx}")])
+    return InlineKeyboardMarkup(rows)
+
+
 @restricted
 async def handle_inline_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Gestiona pulsaciones de botones inline (compra rápida o añadir rápido)."""
+    """Gestiona pulsaciones de botones inline (compra rápida, añadir o tienda visitada)."""
     query = update.callback_query
-    await query.answer()
     data = query.data or ""
+
+    if data.startswith("visit:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+        except ValueError:
+            await query.answer("Tienda inválida.")
+            return
+        stores = load_json_file(STORES_PATH)
+        if not (0 <= idx < len(stores)):
+            await query.answer("Tienda no encontrada.")
+            return
+
+        store_name = stores[idx]["name"]
+        new_state = toggle_store_visited(store_name)
+        visited = get_visited_stores()
+
+        # Reconstruye el teclado actualizando el estado de los botones existentes
+        current_markup = query.message.reply_markup
+        indices: list[int] = []
+        if current_markup and current_markup.inline_keyboard:
+            for row in current_markup.inline_keyboard:
+                for btn in row:
+                    cb = btn.callback_data or ""
+                    if cb.startswith("visit:"):
+                        try:
+                            indices.append(int(cb.split(":", 1)[1]))
+                        except ValueError:
+                            pass
+        if not indices:
+            indices = [idx]
+
+        await query.answer(
+            f"{'Visitada' if new_state else 'Pendiente'}: {store_name}"[:190]
+        )
+        await query.edit_message_reply_markup(
+            reply_markup=_build_store_visit_keyboard(indices, stores, visited)
+        )
+        return
+
+    await query.answer()
 
     if data.startswith("qbuy:"):
         _, item_id_str, price_str = data.split(":", 2)
@@ -452,7 +470,7 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(
             "Uso: `/add <categoría> [CIB|Suelto|Junk] <nombre> <max_jpy>`\n"
             "Ejemplos:\n"
-            "• `/add BakuTech Flare Dragaon 5000`\n"
+            "• `/add Bakugan Helios MK 2 5000`\n"
             "• `/add Nintendo CIB Pokemon Esmeralda 12000`",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -505,7 +523,7 @@ async def cmd_purchased(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not args or len(args) < 2:
         await update.message.reply_text(
             "Uso: `/comprado <id_o_nombre> <precio_pagado_jpy>`\n"
-            "Ejemplo: `/comprado 1 4200` o `/comprado Flare Dragaon 4200`",
+            "Ejemplo: `/comprado 1 4200` o `/comprado Helios MK 2 4200`",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -669,6 +687,23 @@ async def cmd_today(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 @restricted
+async def cmd_balance_summary(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /resumen [YYYY-MM-DD]: envía el balance de compras y presupuesto."""
+    target_date = datetime.now(JST).date()
+    if context.args:
+        try:
+            target_date = date.fromisoformat(context.args[0].strip())
+        except ValueError:
+            await update.message.reply_text("Formato inválido. Usa `/resumen` o `/resumen YYYY-MM-DD`.", parse_mode=ParseMode.MARKDOWN)
+            return
+
+    await update.message.reply_text(
+        build_balance_summary(target_date),
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
 async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handler de /tiendas [ciudad]: lista tiendas de una ciudad."""
     stores = load_json_file(STORES_PATH)
@@ -682,8 +717,10 @@ async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
 
     query_city = " ".join(context.args).strip().lower()
-    matched = [s for s in stores if query_city in s["city"].lower()]
-    if not matched:
+    matched_pairs = [
+        (idx, s) for idx, s in enumerate(stores) if query_city in s["city"].lower()
+    ]
+    if not matched_pairs:
         await update.message.reply_text(
             f"No hay tiendas para `{query_city}`. Ciudades: {', '.join(cities)}",
             parse_mode=ParseMode.MARKDOWN,
@@ -691,10 +728,13 @@ async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
 
     today_jst = datetime.now(JST).date()
-    lines = [f"*Tiendas en {matched[0]['city']} ({today_jst.strftime('%d/%m')}):*"]
-    for s in matched:
+    visited = get_visited_stores()
+    lines = [f"*Tiendas en {matched_pairs[0][1]['city']} ({today_jst.strftime('%d/%m')}):*"]
+    for _, s in matched_pairs:
         is_open, status_label = get_store_status_for_date(s, today_jst)
         tag = "[ABIERTA]" if is_open else "[CERRADA]"
+        if s["name"] in visited:
+            tag += " [VISITADA]"
         maps_url = s.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(s['name'] + ' ' + s['city'] + ' Japan')}"
         lines.append(
             f"\n• {tag} *{s['name']}*\n"
@@ -705,6 +745,37 @@ async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         "\n".join(lines),
         parse_mode=ParseMode.MARKDOWN,
         disable_web_page_preview=True,
+        reply_markup=_build_store_visit_keyboard(
+            [idx for idx, _ in matched_pairs], stores, visited
+        ),
+    )
+
+
+@restricted
+async def cmd_visit_store(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /visitada <nombre>: alterna el estado visitado de una tienda."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/visitada <nombre>`\nEjemplo: `/visitada Mandarake Grand Chaos`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    stores = load_json_file(STORES_PATH)
+    query_name = " ".join(context.args).strip()
+    store = fuzzy_find_store(query_name, stores)
+    if not store:
+        await update.message.reply_text(
+            f"No encontré ninguna tienda parecida a `{query_name}`.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    new_state = toggle_store_visited(store["name"])
+    estado = "✅ *VISITADA*" if new_state else "⬜ *PENDIENTE*"
+    await update.message.reply_text(
+        f"{estado}: *{store['name']}* ({store['city']})",
+        parse_mode=ParseMode.MARKDOWN,
     )
 
 
@@ -728,15 +799,8 @@ async def cmd_japanese_glossary(update: Update, context: ContextTypes.DEFAULT_TY
 
 @restricted
 async def cmd_compare(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handler de /comparar <nombre>: enlaces rápidos de comparativa incluyendo JPFans."""
-    if not context.args:
-        await update.message.reply_text(
-            "Uso: `/comparar <nombre>`\nEjemplo: `/comparar Bakugan Flare Dragaon`",
-            parse_mode=ParseMode.MARKDOWN,
-        )
-        return
-
-    query_name = " ".join(context.args).strip()
+    """Handler de /comparar [nombre]: enlaces rápidos de comparativa incluyendo JPFans."""
+    query_name = " ".join(context.args).strip() if context.args else "Helios MK 2"
     urls = market_search_urls(query_name)
     text = (
         f"*Comparativa de mercado JP para:* `{query_name}`\n\n"
@@ -837,18 +901,24 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     ranked = sorted(
-        ((haversine_km(loc.latitude, loc.longitude, s["lat"], s["lon"]), s) for s in stores),
+        (
+            (haversine_km(loc.latitude, loc.longitude, s["lat"], s["lon"]), idx, s)
+            for idx, s in enumerate(stores)
+        ),
         key=lambda x: x[0],
     )[:3]
 
     today_jst = datetime.now(JST).date()
+    visited = get_visited_stores()
     lines = [f"*Las 3 tiendas más cercanas a tu ubicación ({today_jst.strftime('%d/%m')}):*"]
-    for idx, (dist_km, store) in enumerate(ranked, start=1):
+    for pos, (dist_km, _, store) in enumerate(ranked, start=1):
         is_open, status_label = get_store_status_for_date(store, today_jst)
         tag = "[ABIERTA]" if is_open else "[CERRADA]"
+        if store["name"] in visited:
+            tag += " [VISITADA]"
         maps_url = store.get("maps_url") or f"https://www.google.com/maps/search/?api=1&query={quote_plus(store['name'] + ' ' + store['city'] + ' Japan')}"
         lines.append(
-            f"\n{idx}. {tag} *{store['name']}* ({store['city']})\n"
+            f"\n{pos}. {tag} *{store['name']}* ({store['city']})\n"
             f"   Distancia: *{format_distance(dist_km)}*\n"
             f"   Hoy: {status_label}\n"
             f"   [Abrir en Google Maps]({maps_url})\n"
@@ -859,6 +929,9 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         "\n".join(lines),
         parse_mode=ParseMode.MARKDOWN,
         disable_web_page_preview=True,
+        reply_markup=_build_store_visit_keyboard(
+            [idx for _, idx, _ in ranked], stores, visited
+        ),
     )
 
 
@@ -885,7 +958,9 @@ async def post_init(application: Application) -> None:
         BotCommand("presupuesto", "Consulta o cambia presupuesto en EUR"),
         BotCommand("borrar", "Elimina un artículo de la wishlist"),
         BotCommand("hoy", "Itinerario, tiendas y avisos del día"),
+        BotCommand("resumen", "Balance de compras, gasto y presupuesto"),
         BotCommand("tiendas", "Tiendas clave por ciudad"),
+        BotCommand("visitada", "Marca o desmarca una tienda visitada"),
         BotCommand("comparar", "Enlaces de comparativa en tiendas"),
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
@@ -982,7 +1057,9 @@ def main() -> None:
     app.add_handler(CommandHandler("presupuesto", cmd_budget))
     app.add_handler(CommandHandler("borrar", cmd_delete))
     app.add_handler(CommandHandler("hoy", cmd_today))
+    app.add_handler(CommandHandler("resumen", cmd_balance_summary))
     app.add_handler(CommandHandler("tiendas", cmd_stores))
+    app.add_handler(CommandHandler("visitada", cmd_visit_store))
     app.add_handler(CommandHandler("comparar", cmd_compare))
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
