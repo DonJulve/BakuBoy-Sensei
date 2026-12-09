@@ -38,10 +38,12 @@ from core import (
     DB_PATH,
     JST,
     STORES_PATH,
+    TAX_FREE_MIN_JPY,
     TELEGRAM_BOT_TOKEN,
     VALID_CONDITIONS,
     build_balance_summary,
     build_daily_summary,
+    build_tax_free_message,
     check_budget_warning,
     evaluate_price_data,
     format_distance,
@@ -103,16 +105,18 @@ async def mark_item_purchased(item_id: int, paid_jpy: int) -> tuple[bool, str]:
         paid_eur = round(paid_jpy * rate, 2)
         now_iso = datetime.now(JST).isoformat()
 
+        is_tf = 1 if paid_jpy >= TAX_FREE_MIN_JPY else 0
         conn.execute(
             """
             UPDATE wishlist
             SET purchased = 1,
                 paid_price_jpy = ?,
                 paid_price_eur = ?,
-                purchased_at = ?
+                purchased_at = ?,
+                tax_free = ?
             WHERE id = ?
             """,
-            (paid_jpy, paid_eur, now_iso, item_id),
+            (paid_jpy, paid_eur, now_iso, is_tf, item_id),
         )
         conn.commit()
 
@@ -312,6 +316,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/tiendas [ciudad]` — Tiendas clave por ciudad (Osaka, Kioto, Kanazawa, Nagano, Tokio).\n"
         "• `/visitada <nombre>` — Marca o desmarca una tienda como visitada.\n"
         "• `/eur <importe>` — Convierte euros (EUR) a yenes (JPY).\n"
+        "• `/yen <importe>` — Convierte yenes (JPY) a euros (EUR).\n"
+        "• `/taxfree` — Compras Tax-Free para reclamar en aeropuerto.\n"
         "• `/comparar <nombre>` — Enlaces de comparativa en JPFans, Mandarake, Suruga-ya, Mercari y Yahoo.\n"
         "• `/recordatorio <30m|2h|HH:MM> <texto>` — Programa una alerta puntual en hora JST.\n"
         "• `/japones` — Glosario rápido para etiquetas de tiendas japonesas.\n"
@@ -351,6 +357,42 @@ async def cmd_eur_to_jpy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if is_fallback:
         msg += "\n_[Aviso] Usando tasa de respaldo._"
     await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_jpy_to_eur(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /yen <importe>: convierte yenes (JPY) a euros (EUR)."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/yen <importe>`\nEjemplo: `/yen 12000`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    jpy = parse_yen_amount(context.args[0])
+    if jpy is None:
+        await update.message.reply_text("Introduce un importe válido en yenes (ej. `/yen 12000`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
+    eur = round(jpy * rate, 2)
+    msg = (
+        f"*{format_jpy(jpy)}* ≈ *{eur:.2f} €*\n"
+        f"_(1 JPY = {rate:.5f} EUR | {fx_source})_"
+    )
+    if is_fallback:
+        msg += "\n_[Aviso] Usando tasa de respaldo._"
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_taxfree(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /taxfree: muestra compras Tax-Free y reembolso estimado en aeropuerto."""
+    rate, _, _ = await get_jpy_to_eur_rate()
+    await update.message.reply_text(
+        build_tax_free_message(rate),
+        parse_mode=ParseMode.MARKDOWN,
+    )
 
 
 @restricted
@@ -592,6 +634,42 @@ async def cmd_purchased(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 @restricted
+async def cmd_jpy_to_eur(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /yen <importe>: convierte yenes (JPY) a euros (EUR)."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/yen <importe>`\nEjemplo: `/yen 12000`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    jpy = parse_yen_amount(context.args[0])
+    if jpy is None:
+        await update.message.reply_text("Introduce un importe válido en yenes (ej. `/yen 12000`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
+    eur = round(jpy * rate, 2)
+    msg = (
+        f"*{format_jpy(jpy)}* ≈ *{eur:.2f} €*\n"
+        f"_(1 JPY = {rate:.5f} EUR | {fx_source})_"
+    )
+    if is_fallback:
+        msg += "\n_[Aviso] Usando tasa de respaldo._"
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_taxfree(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /taxfree: muestra compras Tax-Free y reembolso estimado en aeropuerto."""
+    rate, _, _ = await get_jpy_to_eur_rate()
+    await update.message.reply_text(
+        build_tax_free_message(rate),
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
 async def cmd_direct_purchase(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handler de /compra <cat> [CIB|Suelto|Junk] <nombre> <pagado_jpy>: compra fuera de wishlist."""
     args = context.args
@@ -625,17 +703,18 @@ async def cmd_direct_purchase(update: Update, context: ContextTypes.DEFAULT_TYPE
     paid_eur = round(paid_jpy * rate, 2)
     now_iso = datetime.now(JST).isoformat()
 
+    is_tf = 1 if paid_jpy >= TAX_FREE_MIN_JPY else 0
     with get_db_connection() as conn:
         cur = conn.execute(
             """
             INSERT INTO wishlist (
                 category, name, condition, max_price_jpy,
                 purchased, paid_price_jpy, paid_price_eur,
-                created_at, purchased_at
+                created_at, purchased_at, tax_free
             )
-            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
             """,
-            (category, name, condition, paid_jpy, paid_jpy, paid_eur, now_iso, now_iso),
+            (category, name, condition, paid_jpy, paid_jpy, paid_eur, now_iso, now_iso, is_tf),
         )
         conn.commit()
         item_id = cur.lastrowid
@@ -651,6 +730,42 @@ async def cmd_direct_purchase(update: Update, context: ContextTypes.DEFAULT_TYPE
     if warning:
         msg += f"\n\n*{warning}*"
     await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_jpy_to_eur(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /yen <importe>: convierte yenes (JPY) a euros (EUR)."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/yen <importe>`\nEjemplo: `/yen 12000`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    jpy = parse_yen_amount(context.args[0])
+    if jpy is None:
+        await update.message.reply_text("Introduce un importe válido en yenes (ej. `/yen 12000`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    rate, is_fallback, fx_source = await get_jpy_to_eur_rate()
+    eur = round(jpy * rate, 2)
+    msg = (
+        f"*{format_jpy(jpy)}* ≈ *{eur:.2f} €*\n"
+        f"_(1 JPY = {rate:.5f} EUR | {fx_source})_"
+    )
+    if is_fallback:
+        msg += "\n_[Aviso] Usando tasa de respaldo._"
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_taxfree(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /taxfree: muestra compras Tax-Free y reembolso estimado en aeropuerto."""
+    rate, _, _ = await get_jpy_to_eur_rate()
+    await update.message.reply_text(
+        build_tax_free_message(rate),
+        parse_mode=ParseMode.MARKDOWN,
+    )
 
 
 @restricted
@@ -1062,6 +1177,8 @@ async def post_init(application: Application) -> None:
         BotCommand("tiendas", "Tiendas clave por ciudad"),
         BotCommand("visitada", "Marca o desmarca una tienda visitada"),
         BotCommand("eur", "Convierte euros (EUR) a yenes (JPY)"),
+        BotCommand("yen", "Convierte yenes (JPY) a euros (EUR)"),
+        BotCommand("taxfree", "Compras Tax-Free para el aeropuerto"),
         BotCommand("comparar", "Enlaces de comparativa en tiendas"),
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
@@ -1163,6 +1280,8 @@ def main() -> None:
     app.add_handler(CommandHandler("tiendas", cmd_stores))
     app.add_handler(CommandHandler("visitada", cmd_visit_store))
     app.add_handler(CommandHandler("eur", cmd_eur_to_jpy))
+    app.add_handler(CommandHandler("yen", cmd_jpy_to_eur))
+    app.add_handler(CommandHandler("taxfree", cmd_taxfree))
     app.add_handler(CommandHandler("comparar", cmd_compare))
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))

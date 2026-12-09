@@ -29,6 +29,8 @@ from core import (
     WEB_PASSWORD,
     build_balance_summary,
     build_daily_summary,
+    build_tax_free_message,
+    build_tax_free_summary,
     check_budget_warning,
     evaluate_price_data,
     format_jpy,
@@ -129,9 +131,14 @@ class BatchExtraItem(BaseModel):
 class BatchPurchasePayload(BaseModel):
     store_name: str = Field(default="")
     mark_store_visited: bool = True
+    tax_free: Optional[bool] = None
     wishlist_items: list[BatchWishlistItem] = Field(default_factory=list)
     extra_items: list[BatchExtraItem] = Field(default_factory=list)
     notify_bot: bool = True
+
+
+class TaxFreeTogglePayload(BaseModel):
+    tax_free: bool
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +188,7 @@ async def api_dashboard():
         "itinerary": itinerary,
         "today_jst": today_jst.isoformat(),
         "tax_free_min_jpy": TAX_FREE_MIN_JPY,
+        "tax_free_summary": build_tax_free_summary(rate),
     }
 
 
@@ -221,16 +229,18 @@ async def api_buy_wishlist(item_id: int, payload: PurchasePayload):
         if item is None:
             raise HTTPException(status_code=404, detail="Artículo no encontrado o ya comprado")
 
+        is_tf = 1 if payload.paid_price_jpy >= TAX_FREE_MIN_JPY else 0
         conn.execute(
             """
             UPDATE wishlist
             SET purchased = 1,
                 paid_price_jpy = ?,
                 paid_price_eur = ?,
-                purchased_at = ?
+                purchased_at = ?,
+                tax_free = ?
             WHERE id = ?
             """,
-            (payload.paid_price_jpy, paid_eur, now_iso, item_id),
+            (payload.paid_price_jpy, paid_eur, now_iso, is_tf, item_id),
         )
         conn.commit()
 
@@ -290,6 +300,14 @@ async def api_notify_balance():
     return {"ok": sent}
 
 
+@app.post("/api/notify-taxfree", dependencies=[Depends(verify_auth)])
+async def api_notify_taxfree():
+    rate, _, _ = await get_jpy_to_eur_rate()
+    msg = build_tax_free_message(rate)
+    sent = await notify_telegram(msg)
+    return {"ok": sent}
+
+
 @app.post("/api/stores/visit", dependencies=[Depends(verify_auth)])
 async def api_store_visit(payload: StoreVisitPayload):
     stores = load_json_file(STORES_PATH)
@@ -345,7 +363,8 @@ async def api_unbuy_wishlist(item_id: int):
                 paid_price_jpy = NULL,
                 paid_price_eur = NULL,
                 purchased_at = NULL,
-                store_name = NULL
+                store_name = NULL,
+                tax_free = 0
             WHERE id = ?
             """,
             (item_id,),
@@ -353,6 +372,19 @@ async def api_unbuy_wishlist(item_id: int):
         conn.commit()
     await notify_telegram(f"*[Web] Compra devuelta a wishlist:* `#{item_id}` *{item['name']}*")
     return {"ok": True}
+
+
+@app.post("/api/wishlist/{item_id}/taxfree", dependencies=[Depends(verify_auth)])
+async def api_toggle_item_taxfree(item_id: int, payload: TaxFreeTogglePayload):
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE wishlist SET tax_free = ? WHERE id = ? AND purchased = 1",
+            (1 if payload.tax_free else 0, item_id),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Compra no encontrada")
+    return {"ok": True, "tax_free": payload.tax_free}
 
 
 @app.post("/api/purchases/clear", dependencies=[Depends(verify_auth)])
@@ -375,6 +407,10 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
     rate, _, _ = await get_jpy_to_eur_rate()
     now_iso = datetime.now(JST).isoformat()
     recorded: list[tuple[int, str, str, int, float]] = []
+    batch_total_jpy = sum(wi.paid_price_jpy for wi in payload.wishlist_items) + sum(
+        ex.paid_price_jpy for ex in payload.extra_items
+    )
+    is_tf = 1 if (payload.tax_free if payload.tax_free is not None else batch_total_jpy >= TAX_FREE_MIN_JPY) else 0
 
     with get_db_connection() as conn:
         for wi in payload.wishlist_items:
@@ -392,10 +428,11 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                     paid_price_jpy = ?,
                     paid_price_eur = ?,
                     purchased_at = ?,
-                    store_name = ?
+                    store_name = ?,
+                    tax_free = ?
                 WHERE id = ?
                 """,
-                (wi.paid_price_jpy, paid_eur, now_iso, store_name, wi.id),
+                (wi.paid_price_jpy, paid_eur, now_iso, store_name, is_tf, wi.id),
             )
             recorded.append((wi.id, row["category"], row["name"], wi.paid_price_jpy, paid_eur))
 
@@ -407,9 +444,9 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                 INSERT INTO wishlist (
                     category, name, condition, max_price_jpy,
                     purchased, paid_price_jpy, paid_price_eur,
-                    created_at, purchased_at, store_name
+                    created_at, purchased_at, store_name, tax_free
                 )
-                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ex.category.strip(),
@@ -421,6 +458,7 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                     now_iso,
                     now_iso,
                     store_name,
+                    is_tf,
                 ),
             )
             recorded.append((cur.lastrowid, ex.category.strip(), ex.name.strip(), ex.paid_price_jpy, paid_eur))

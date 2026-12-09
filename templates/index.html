@@ -463,9 +463,15 @@
         </form>
         <div id="eval-result" class="eval-box muted">Introduce un artículo y su precio en yenes.</div>
         <div style="display:grid; gap:0.5rem; margin-top:0.65rem;">
-          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-            <input id="eur-conv" type="number" step="0.01" min="0" placeholder="EUR → JPY (ej. 50 €)" oninput="convertEurToJpy()" style="flex:1; min-width:140px;" />
-            <span id="eur-conv-res" class="muted" style="min-width:120px;">≈ 0 ¥</span>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:0.5rem;">
+            <div style="display:flex; gap:0.45rem; align-items:center;">
+              <input id="jpy-conv" type="number" step="1" min="0" placeholder="JPY → EUR (ej. 12000 ¥)" oninput="convertJpyToEur()" style="flex:1; min-width:120px;" />
+              <span id="jpy-conv-res" class="muted" style="min-width:85px;">≈ 0.00 €</span>
+            </div>
+            <div style="display:flex; gap:0.45rem; align-items:center;">
+              <input id="eur-conv" type="number" step="0.01" min="0" placeholder="EUR → JPY (ej. 50 €)" oninput="convertEurToJpy()" style="flex:1; min-width:120px;" />
+              <span id="eur-conv-res" class="muted" style="min-width:85px;">≈ 0 ¥</span>
+            </div>
           </div>
           <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
             <input id="tf-cart" placeholder="Carrito Tax-Free (ej. 1800 + 2200 + 1600)" oninput="calcTaxFreeCart()" style="flex:1; min-width:180px;" />
@@ -557,6 +563,29 @@
         <div id="stores-list" style="max-height: 320px; overflow-y: auto;"></div>
       </section>
     </div>
+
+    <!-- Tax-Free Aeropuerto -->
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.85rem;">
+        <h2 style="border:none; padding:0; margin:0;">Tax-Free para el Aeropuerto <span id="tf-header-badge" class="muted"></span></h2>
+        <button class="btn-outline btn-sm" onclick="notifyTaxFree()">Enviar resumen Tax-Free al Bot</button>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div id="tf-stats" class="eval-box" style="margin-top:0; margin-bottom:0.75rem;"></div>
+          <div id="tf-items-list" style="max-height:220px; overflow-y:auto;"></div>
+        </div>
+        <div class="eval-box" style="margin-top:0;">
+          <strong>Checklist de salida en Japón (sistema nov 2026)</strong>
+          <ul style="margin:0.5rem 0 0; padding-left:1.15rem; font-size:0.86rem; color:var(--muted); display:grid; gap:0.35rem;">
+            <li>Llega con margen extra al aeropuerto <strong>antes de facturar maletas</strong>.</li>
+            <li>Escanea tu <strong>pasaporte</strong> en el quiosco de aduanas (<em>e-kiosk</em>) o <em>Visit Japan Web</em>.</li>
+            <li><strong>Luz verde:</strong> exportación confirmada. <strong>Luz roja:</strong> enseña los artículos sin abrir/usar.</li>
+            <li>Recibe el reembolso (~10%) en tu tarjeta, app o efectivo.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div id="toast-container" aria-live="polite"></div>
@@ -608,11 +637,18 @@
           <label class="muted" style="display:block; margin-bottom:0.25rem;">Tienda (opcional)</label>
           <select id="batch-store" style="width:100%;"></select>
         </div>
-        <label class="toggle-pill" style="width:fit-content;">
-          <input id="batch-mark-visited" type="checkbox" checked />
-          <span class="toggle-track"></span>
-          <span>Marcar tienda como visitada</span>
-        </label>
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+          <label class="toggle-pill" style="width:fit-content;">
+            <input id="batch-mark-visited" type="checkbox" checked />
+            <span class="toggle-track"></span>
+            <span>Marcar tienda como visitada</span>
+          </label>
+          <label class="toggle-pill" style="width:fit-content;">
+            <input id="batch-taxfree" type="checkbox" onchange="_batchTaxFreeTouched = true" />
+            <span class="toggle-track"></span>
+            <span>Tax-Free registrado en tienda</span>
+          </label>
+        </div>
         <div>
           <strong style="font-size:0.88rem;">De tu Wishlist pendiente:</strong>
           <div id="batch-wishlist-list" style="max-height:170px; overflow-y:auto; margin-top:0.35rem; display:grid; gap:0.35rem;"></div>
@@ -703,10 +739,28 @@
           <td>[${item.category}] <strong>${item.name}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${item.store_name}</div>` : ""}</td>
           <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
           <td style="white-space:nowrap;">
+            <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
             <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
             <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
           </td>
         </tr>`).join("") : `<tr><td colspan="4" class="muted">Aún no hay compras registradas.</td></tr>`;
+
+      const tf = appData.tax_free_summary || { count: 0, total_paid_jpy: 0, total_paid_eur: 0, total_refund_jpy: 0, total_refund_eur: 0, items: [] };
+      document.getElementById("tf-header-badge").textContent = `(${tf.count} elegibles)`;
+      document.getElementById("tf-stats").innerHTML = tf.count
+        ? `<div>Total pagado en caja: <strong>${fmtJpy(tf.total_paid_jpy)}</strong> (${tf.total_paid_eur.toFixed(2)} €)</div>
+           <div style="margin-top:0.25rem; color:var(--green);"><strong>Reembolso estimado en aeropuerto: ~${fmtJpy(tf.total_refund_jpy)} (~${tf.total_refund_eur.toFixed(2)} €)</strong></div>`
+        : `<span class="muted">No hay compras marcadas como Tax-Free todavía.</span>`;
+      document.getElementById("tf-items-list").innerHTML = tf.items.length
+        ? tf.items.map(it => `
+            <div style="padding:0.4rem 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <div>
+                <strong>#${it.id} ${it.name}</strong> ${it.store_name ? `<span class="muted">@ ${it.store_name}</span>` : ""}
+                <div class="muted" style="font-size:0.8rem;">Pagado: ${fmtJpy(it.paid_price_jpy)} · Reembolso: ~${fmtJpy(it.refund_jpy)} (~${it.refund_eur.toFixed(2)} €)</div>
+              </div>
+              <button class="btn-sm btn-outline" onclick="toggleItemTaxFree(${it.id}, false)">Quitar TF</button>
+            </div>`).join("")
+        : "";
 
       const visitedCount = stores.filter(s => s.visited).length;
       document.getElementById("stores-progress").textContent = `(${visitedCount} / ${stores.length} visitadas)`;
@@ -931,6 +985,17 @@
       `;
     }
 
+    function convertJpyToEur() {
+      const val = Number(document.getElementById("jpy-conv").value);
+      const out = document.getElementById("jpy-conv-res");
+      if (!val || val <= 0 || !appData?.fx?.rate) {
+        out.textContent = "≈ 0.00 €";
+        return;
+      }
+      const eur = (val * appData.fx.rate).toFixed(2);
+      out.textContent = `≈ ${eur} €`;
+    }
+
     function convertEurToJpy() {
       const val = Number(document.getElementById("eur-conv").value);
       const out = document.getElementById("eur-conv-res");
@@ -954,6 +1019,9 @@
       const rate = appData?.fx?.rate || 0;
       const eur = (total * rate).toFixed(2);
       const minTf = appData?.tax_free_min_jpy || 5500;
+      if (!_batchTaxFreeTouched) {
+        document.getElementById("batch-taxfree").checked = total >= minTf;
+      }
       if (total >= minTf) {
         const net = Math.round(total / 1.1);
         const refund = total - net;
@@ -996,7 +1064,10 @@
       await loadDashboard();
     }
 
+    let _batchTaxFreeTouched = false;
+
     function openBatchModal(preselectedStore = "") {
+      _batchTaxFreeTouched = false;
       const storeSel = document.getElementById("batch-store");
       const stores = appData?.stores || [];
       storeSel.innerHTML = `<option value="">Otra / Sin especificar</option>` +
@@ -1042,6 +1113,9 @@
       const rate = appData?.fx?.rate || 0;
       const eur = (total * rate).toFixed(2);
       const minTf = appData?.tax_free_min_jpy || 5500;
+      if (!_batchTaxFreeTouched) {
+        document.getElementById("batch-taxfree").checked = total >= minTf;
+      }
       if (total >= minTf) {
         const net = Math.round(total / 1.1);
         const refund = total - net;
@@ -1083,6 +1157,7 @@
     async function submitBatchModal() {
       const storeName = document.getElementById("batch-store").value;
       const markVisited = document.getElementById("batch-mark-visited").checked;
+      const isTaxFree = document.getElementById("batch-taxfree").checked;
       const wishlistItems = [];
       document.querySelectorAll(".batch-w-check:checked").forEach(chk => {
         const id = Number(chk.dataset.id);
@@ -1116,6 +1191,7 @@
         body: JSON.stringify({
           store_name: storeName,
           mark_store_visited: markVisited,
+          tax_free: isTaxFree,
           wishlist_items: wishlistItems,
           extra_items: extraItems,
           notify_bot: true
@@ -1169,6 +1245,25 @@
       }
       showToast("Artículo actualizado.", "success");
       await loadDashboard();
+    }
+
+    async function toggleItemTaxFree(id, nextState) {
+      await fetch(`/api/wishlist/${id}/taxfree`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tax_free: nextState })
+      });
+      showToast(nextState ? "Marcado como Tax-Free." : "Quitado de Tax-Free.", "info");
+      await loadDashboard();
+    }
+
+    async function notifyTaxFree() {
+      const res = await fetch("/api/notify-taxfree", { method: "POST" });
+      const d = await res.json();
+      showToast(
+        d.ok ? "Resumen Tax-Free enviado a tu Telegram." : "No se pudo enviar. Revisa TELEGRAM_BOT_TOKEN y ALLOWED_USER_ID.",
+        d.ok ? "success" : "error"
+      );
     }
 
     async function notifyToday() {

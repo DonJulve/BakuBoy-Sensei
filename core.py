@@ -78,16 +78,23 @@ def init_db() -> None:
                 paid_price_eur REAL,
                 created_at TEXT NOT NULL,
                 purchased_at TEXT,
-                store_name TEXT
+                store_name TEXT,
+                tax_free INTEGER NOT NULL DEFAULT 0
             )
             """
         )
-        # Migración por si existía la tabla sin columna 'condition' o 'store_name'
+        # Migración por si existía la tabla sin columna 'condition', 'store_name' o 'tax_free'
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(wishlist)").fetchall()}
         if "condition" not in cols:
             conn.execute("ALTER TABLE wishlist ADD COLUMN condition TEXT NOT NULL DEFAULT 'Cualquiera'")
         if "store_name" not in cols:
             conn.execute("ALTER TABLE wishlist ADD COLUMN store_name TEXT")
+        if "tax_free" not in cols:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN tax_free INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "UPDATE wishlist SET tax_free = 1 WHERE purchased = 1 AND paid_price_jpy >= ?",
+                (TAX_FREE_MIN_JPY,),
+            )
 
         conn.execute(
             """
@@ -602,7 +609,90 @@ def build_daily_summary(target_date: date) -> str:
             "• *AVISO AÑO NUEVO (年末年始):* Muchas tiendas tienen horario reducido o están cerradas. "
             "Comprueba horarios antes de desplazarte."
         )
+    if target_date == date(2027, 1, 2):
+        lines.append(
+            "• *RECORDATORIO AEROPUERTO (TAX-FREE):* Si vuelas hoy, llega con margen, pasa tu pasaporte "
+            "por el quiosco de aduanas (*e-kiosk* / *Visit Japan Web*) *antes de facturar maletas* y ten "
+            "las compras Tax-Free sin abrir a mano por si toca inspección. Usa `/taxfree` para ver tu reembolso."
+        )
 
+    return "\n".join(lines)
+
+
+def build_tax_free_summary(rate: float) -> dict[str, Any]:
+    """Devuelve el resumen de compras elegibles para reembolso Tax-Free en el aeropuerto."""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, category, condition, name, paid_price_jpy, paid_price_eur, purchased_at, store_name, tax_free
+            FROM wishlist
+            WHERE purchased = 1 AND tax_free = 1
+            ORDER BY purchased_at DESC
+            """
+        ).fetchall()
+
+    items = []
+    total_paid_jpy = 0
+    total_refund_jpy = 0
+    for r in rows:
+        paid_jpy = int(r["paid_price_jpy"] or 0)
+        net_jpy = int(round(paid_jpy / 1.10))
+        refund_jpy = max(0, paid_jpy - net_jpy)
+        refund_eur = round(refund_jpy * rate, 2)
+        total_paid_jpy += paid_jpy
+        total_refund_jpy += refund_jpy
+        items.append(
+            {
+                "id": r["id"],
+                "category": r["category"],
+                "condition": r["condition"],
+                "name": r["name"],
+                "store_name": r["store_name"] or "",
+                "paid_price_jpy": paid_jpy,
+                "paid_price_eur": round(float(r["paid_price_eur"] or (paid_jpy * rate)), 2),
+                "refund_jpy": refund_jpy,
+                "refund_eur": refund_eur,
+                "purchased_at": r["purchased_at"] or "",
+            }
+        )
+
+    return {
+        "count": len(items),
+        "total_paid_jpy": total_paid_jpy,
+        "total_paid_eur": round(total_paid_jpy * rate, 2),
+        "total_refund_jpy": total_refund_jpy,
+        "total_refund_eur": round(total_refund_jpy * rate, 2),
+        "items": items,
+    }
+
+
+def build_tax_free_message(rate: float) -> str:
+    """Formatea el resumen Tax-Free de aeropuerto para Telegram."""
+    tf = build_tax_free_summary(rate)
+    lines = ["*Tax-Free para el Aeropuerto (Reembolso ~10%)*"]
+
+    if not tf["items"]:
+        lines.append("\nNo tienes compras marcadas como Tax-Free todavía.")
+    else:
+        lines.append(
+            f"\n• Compras elegibles: *{tf['count']}*\n"
+            f"• Total pagado: {format_jpy(tf['total_paid_jpy'])} ({tf['total_paid_eur']:.2f} €)\n"
+            f"• *Reembolso estimado:* *{format_jpy(tf['total_refund_jpy'])}* (~*{tf['total_refund_eur']:.2f} €*)\n"
+        )
+        for it in tf["items"]:
+            store_tag = f" @ _{it['store_name']}_" if it["store_name"] else ""
+            lines.append(
+                f"• `#{it['id']}` *{it['name']}*{store_tag} — "
+                f"{format_jpy(it['paid_price_jpy'])} (reembolso ~{format_jpy(it['refund_jpy'])})"
+            )
+
+    lines.append(
+        "\n*Checklist de salida en aeropuerto:*\n"
+        "1. Llega con margen antes de facturar maletas.\n"
+        "2. Escanea tu *pasaporte* en el *e-kiosk* de aduanas (o *Visit Japan Web*).\n"
+        "3. *Verde:* confirmado | *Rojo:* enseña los artículos (sin abrir/usar).\n"
+        "4. Recibe el reembolso del ~10% en tu tarjeta/app/efectivo."
+    )
     return "\n".join(lines)
 
 

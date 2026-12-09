@@ -28,7 +28,7 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
    - `/japones` con glosario de etiquetas de segunda mano (*未開封*, *完品*, *箱説あり*, *ジャンク*, *免税*, etc.).
 
 4. **Alertas Proactivas y Resiliencia DevOps**
-   - Resumen automático diario a las **08:00 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, recordatorio de pasaporte/*Visit Japan Web* para Tax-Free, aviso especial del 30 dic y horarios reducidos/cierres del 31 dic al 2 ene).
+   - Resumen automático diario a las **08:00 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, recordatorio de pasaporte/*Visit Japan Web* para Tax-Free, aviso especial del 30 dic, horarios reducidos/cierres del 31 dic al 2 ene y **recordatorio de reembolso Tax-Free en el aeropuerto** el 2 ene).
    - Aviso de cierre a las **19:00 JST** (1 hora antes del cierre habitual de tiendas).
    - Balance automático del día a las **22:00 JST** (y bajo demanda con `/resumen`) con compras del día, desglose por categoría y presupuesto restante.
    - Alertas automáticas de presupuesto bajo (< 20% restante) y recordatorios puntuales bajo demanda (`/recordatorio`).
@@ -37,7 +37,7 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
 
 5. **Dashboard Web (`bakuboy-sensei-web`)**
    - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **registro de compra / lote en tienda**, **deshacer compra**, borrar individual y **vaciar compras**).
-   - Evaluador rápido, **conversor EUR → JPY**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), filtro/búsqueda de tiendas, **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y banner de itinerario.
+   - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y banner de itinerario.
    - Botones en cabecera para enviar el itinerario o el balance de compras al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
    - Modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
 
@@ -73,6 +73,8 @@ BakuBoy-Sensei/
 | `/p <nombre> <yenes>` | Evalúa precio, Tax-Free (reembolso aeropuerto), links y botones rápidos. | `/p Helios MK 2 4800` |
 | `<nombre> <yenes>` | Atajo directo sin escribir `/p`. | `GameBoy Micro 15000` |
 | `/eur <importe>` | Convierte euros (EUR) a yenes (JPY). | `/eur 50` |
+| `/yen <importe>` | Convierte yenes (JPY) a euros (EUR). | `/yen 12000` |
+| `/taxfree` | Resumen de compras Tax-Free y reembolso en aeropuerto. | `/taxfree` |
 | `/add <cat> [CIB\|Suelto\|Junk] <nombre> <max_jpy>` | Añade objetivo a la wishlist. | `/add Nintendo CIB Pokemon Esmeralda 12000` |
 | `/comprado <id_o_nombre> <jpy>` | Registra compra de la wishlist y actualiza presupuesto. | `/comprado 1 4200` |
 | `/compra <cat> [CIB\|Suelto\|Junk] <nombre> <jpy>` | Registra una compra directa fuera de la wishlist. | `/compra BakuTech Suelto Leonidas 3500` |
