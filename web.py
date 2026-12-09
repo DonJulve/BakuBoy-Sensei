@@ -114,6 +114,26 @@ class StoreNotePayload(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
+class BatchWishlistItem(BaseModel):
+    id: int = Field(..., gt=0)
+    paid_price_jpy: int = Field(..., gt=0)
+
+
+class BatchExtraItem(BaseModel):
+    category: str = Field(..., min_length=1, max_length=40)
+    condition: str = Field(default="Cualquiera")
+    name: str = Field(..., min_length=1, max_length=120)
+    paid_price_jpy: int = Field(..., gt=0)
+
+
+class BatchPurchasePayload(BaseModel):
+    store_name: str = Field(default="")
+    mark_store_visited: bool = True
+    wishlist_items: list[BatchWishlistItem] = Field(default_factory=list)
+    extra_items: list[BatchExtraItem] = Field(default_factory=list)
+    notify_bot: bool = True
+
+
 # ---------------------------------------------------------------------------
 # Rutas HTML y API REST
 # ---------------------------------------------------------------------------
@@ -324,7 +344,8 @@ async def api_unbuy_wishlist(item_id: int):
             SET purchased = 0,
                 paid_price_jpy = NULL,
                 paid_price_eur = NULL,
-                purchased_at = NULL
+                purchased_at = NULL,
+                store_name = NULL
             WHERE id = ?
             """,
             (item_id,),
@@ -343,6 +364,95 @@ async def api_clear_purchases():
     if deleted > 0:
         await notify_telegram(f"*[Web] Historial de compras vaciado* ({deleted} registros eliminados).")
     return {"ok": True, "deleted": deleted}
+
+
+@app.post("/api/purchases/batch", dependencies=[Depends(verify_auth)])
+async def api_batch_purchase(payload: BatchPurchasePayload):
+    if not payload.wishlist_items and not payload.extra_items:
+        raise HTTPException(status_code=400, detail="Selecciona o añade al menos un artículo.")
+
+    store_name = payload.store_name.strip() or None
+    rate, _, _ = await get_jpy_to_eur_rate()
+    now_iso = datetime.now(JST).isoformat()
+    recorded: list[tuple[int, str, str, int, float]] = []
+
+    with get_db_connection() as conn:
+        for wi in payload.wishlist_items:
+            row = conn.execute(
+                "SELECT id, category, name FROM wishlist WHERE id = ? AND purchased = 0",
+                (wi.id,),
+            ).fetchone()
+            if row is None:
+                continue
+            paid_eur = round(wi.paid_price_jpy * rate, 2)
+            conn.execute(
+                """
+                UPDATE wishlist
+                SET purchased = 1,
+                    paid_price_jpy = ?,
+                    paid_price_eur = ?,
+                    purchased_at = ?,
+                    store_name = ?
+                WHERE id = ?
+                """,
+                (wi.paid_price_jpy, paid_eur, now_iso, store_name, wi.id),
+            )
+            recorded.append((wi.id, row["category"], row["name"], wi.paid_price_jpy, paid_eur))
+
+        for ex in payload.extra_items:
+            cond = VALID_CONDITIONS.get(ex.condition.lower(), "Cualquiera")
+            paid_eur = round(ex.paid_price_jpy * rate, 2)
+            cur = conn.execute(
+                """
+                INSERT INTO wishlist (
+                    category, name, condition, max_price_jpy,
+                    purchased, paid_price_jpy, paid_price_eur,
+                    created_at, purchased_at, store_name
+                )
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ex.category.strip(),
+                    ex.name.strip(),
+                    cond,
+                    ex.paid_price_jpy,
+                    ex.paid_price_jpy,
+                    paid_eur,
+                    now_iso,
+                    now_iso,
+                    store_name,
+                ),
+            )
+            recorded.append((cur.lastrowid, ex.category.strip(), ex.name.strip(), ex.paid_price_jpy, paid_eur))
+
+        conn.commit()
+
+    if not recorded:
+        raise HTTPException(status_code=400, detail="No se pudo registrar ningún artículo.")
+
+    if store_name and payload.mark_store_visited:
+        stores = load_json_file(STORES_PATH)
+        if any(s.get("name") == store_name for s in stores):
+            set_store_visited(store_name, True)
+
+    if payload.notify_bot:
+        total_jpy = sum(r[3] for r in recorded)
+        total_eur = round(sum(r[4] for r in recorded), 2)
+        budget = get_budget_summary()
+        warning = check_budget_warning(budget)
+        header = f"*[Web] Lote de {len(recorded)} compras registrado*"
+        if store_name:
+            header += f" en *{store_name}*"
+        lines = [header + ":"]
+        for rid, cat, name, jpy, eur in recorded:
+            lines.append(f"• `#{rid}` [{cat}] *{name}* — {format_jpy(jpy)} ({eur:.2f} €)")
+        lines.append(f"\n*Total lote:* {format_jpy(total_jpy)} (*{total_eur:.2f} €*)")
+        lines.append(f"*Restante:* *{budget['remaining_eur']:.2f} €*")
+        if warning:
+            lines.append(f"*{warning}*")
+        await notify_telegram("\n".join(lines))
+
+    return {"ok": True, "count": len(recorded)}
 
 
 @app.get("/api/backup", dependencies=[Depends(verify_auth)])
@@ -438,13 +548,14 @@ async def api_export_excel():
     # Hoja 1: Comprados
     ws_bought = wb.active
     ws_bought.title = "Compras"
-    ws_bought.append(["ID", "Categoría", "Estado", "Artículo", "Máx (¥)", "Pagado (¥)", "Pagado (€)", "Fecha Compra"])
+    ws_bought.append(["ID", "Categoría", "Estado", "Artículo", "Tienda", "Máx (¥)", "Pagado (¥)", "Pagado (€)", "Fecha Compra"])
     for r in purchased:
         ws_bought.append([
             r["id"],
             r["category"],
             r["condition"],
             r["name"],
+            r["store_name"] or "",
             r["max_price_jpy"],
             r["paid_price_jpy"],
             round(float(r["paid_price_eur"] or 0.0), 2),

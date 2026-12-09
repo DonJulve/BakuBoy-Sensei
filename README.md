@@ -36,8 +36,8 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
    - **Auto-backup SQLite:** envía `hunter.db` por Telegram cada 2 días a las 23:30 JST (y bajo demanda con `/backup`).
 
 5. **Dashboard Web (`bakuboy-sensei-web`)**
-   - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **deshacer compra**, borrar individual y **vaciar compras**).
-   - Evaluador rápido, **conversor EUR → JPY**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), filtro/búsqueda de tiendas, **tiendas visitadas tachadas**, **notas personales por tienda** y banner de itinerario.
+   - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **registro de compra / lote en tienda**, **deshacer compra**, borrar individual y **vaciar compras**).
+   - Evaluador rápido, **conversor EUR → JPY**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), filtro/búsqueda de tiendas, **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y banner de itinerario.
    - Botones en cabecera para enviar el itinerario o el balance de compras al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
    - Modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
 
@@ -74,7 +74,8 @@ BakuBoy-Sensei/
 | `<nombre> <yenes>` | Atajo directo sin escribir `/p`. | `GameBoy Micro 15000` |
 | `/eur <importe>` | Convierte euros (EUR) a yenes (JPY). | `/eur 50` |
 | `/add <cat> [CIB\|Suelto\|Junk] <nombre> <max_jpy>` | Añade objetivo a la wishlist. | `/add Nintendo CIB Pokemon Esmeralda 12000` |
-| `/comprado <id_o_nombre> <jpy>` | Registra compra y actualiza presupuesto. | `/comprado 1 4200` |
+| `/comprado <id_o_nombre> <jpy>` | Registra compra de la wishlist y actualiza presupuesto. | `/comprado 1 4200` |
+| `/compra <cat> [CIB\|Suelto\|Junk] <nombre> <jpy>` | Registra una compra directa fuera de la wishlist. | `/compra BakuTech Suelto Leonidas 3500` |
 | `/lista` | Wishlist pendiente y presupuesto restante. | `/lista` |
 | `/comprados` | Historial de artículos ya comprados. | `/comprados` |
 | `/presupuesto [eur]` | Consulta o modifica tu presupuesto total en EUR. | `/presupuesto 1500` |

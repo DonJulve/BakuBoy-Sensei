@@ -371,6 +371,47 @@
       gap: 0.5rem;
       margin-top: 1rem;
     }
+
+    .modal-box.wide {
+      max-width: 560px;
+      max-height: 88vh;
+      overflow-y: auto;
+    }
+
+    /* Toggle pill para "Ocultar visitadas" */
+    .toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+    }
+    .toggle-pill:hover { border-color: var(--accent); color: var(--text); }
+    .toggle-pill input { display: none; }
+    .toggle-track {
+      width: 28px; height: 16px; border-radius: 999px;
+      background: var(--border); position: relative; transition: background-color 0.15s;
+    }
+    .toggle-track::after {
+      content: ""; position: absolute; top: 2px; left: 2px;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--text); transition: transform 0.15s;
+    }
+    .toggle-pill input:checked + .toggle-track { background: var(--accent); }
+    .toggle-pill input:checked + .toggle-track::after {
+      transform: translateX(12px); background: #020617;
+    }
+    .toggle-pill:has(input:checked) {
+      border-color: var(--accent); color: var(--text);
+      background: rgba(56, 189, 248, 0.1);
+    }
   </style>
 </head>
 
@@ -480,7 +521,10 @@
       <section class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.85rem;">
           <h2 style="border:none; padding:0; margin:0;">Historial de Compras</h2>
-          <button class="btn-sm btn-red" onclick="clearPurchases()">Vaciar compras</button>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+            <button class="btn-sm btn-green" onclick="openBatchModal()">+ Compra / Lote</button>
+            <button class="btn-sm btn-red" onclick="clearPurchases()">Vaciar compras</button>
+          </div>
         </div>
         <div style="overflow-x:auto;">
           <table>
@@ -501,9 +545,10 @@
       <section class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.65rem;">
           <h2 style="border:none; padding:0; margin:0;">Tiendas e Itinerario <span id="stores-progress" class="muted"></span></h2>
-          <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.82rem; color:var(--muted); cursor:pointer;">
-            <input id="hide-visited" type="checkbox" onchange="renderAll()" style="flex:none; min-width:auto; width:15px; height:15px; accent-color:var(--accent);" />
-            Ocultar visitadas
+          <label class="toggle-pill">
+            <input id="hide-visited" type="checkbox" onchange="renderAll()" />
+            <span class="toggle-track"></span>
+            <span>Ocultar visitadas</span>
           </label>
         </div>
         <div id="itinerary-banner" class="eval-box muted" style="margin-top:0; margin-bottom:0.7rem; padding:0.55rem 0.75rem; font-size:0.84rem;"></div>
@@ -551,6 +596,39 @@
           <button type="submit" class="btn-green">Guardar</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="batch-modal-backdrop" class="modal-backdrop" onclick="if (event.target === this) closeBatchModal()">
+    <div class="modal-box wide" role="dialog" aria-modal="true">
+      <h3>Registrar Compra / Lote en Tienda</h3>
+      <p>Marca artículos de tu wishlist y/o añade cosas nuevas compradas en la misma tienda.</p>
+      <div style="display:grid; gap:0.75rem;">
+        <div>
+          <label class="muted" style="display:block; margin-bottom:0.25rem;">Tienda (opcional)</label>
+          <select id="batch-store" style="width:100%;"></select>
+        </div>
+        <label class="toggle-pill" style="width:fit-content;">
+          <input id="batch-mark-visited" type="checkbox" checked />
+          <span class="toggle-track"></span>
+          <span>Marcar tienda como visitada</span>
+        </label>
+        <div>
+          <strong style="font-size:0.88rem;">De tu Wishlist pendiente:</strong>
+          <div id="batch-wishlist-list" style="max-height:170px; overflow-y:auto; margin-top:0.35rem; display:grid; gap:0.35rem;"></div>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+            <strong style="font-size:0.88rem;">Fuera de Wishlist (compras extra):</strong>
+            <button type="button" class="btn-sm btn-outline" onclick="addBatchExtraRow()">+ Añadir extra</button>
+          </div>
+          <div id="batch-extra-list" style="display:grid; gap:0.45rem;"></div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-outline" onclick="closeBatchModal()">Cancelar</button>
+        <button type="button" class="btn-green" onclick="submitBatchModal()">Registrar lote</button>
+      </div>
     </div>
   </div>
 
@@ -619,7 +697,7 @@
       bBody.innerHTML = purchased.length ? purchased.map(item => `
         <tr>
           <td>#${item.id}</td>
-          <td>[${item.category}] <strong>${item.name}</strong></td>
+          <td>[${item.category}] <strong>${item.name}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${item.store_name}</div>` : ""}</td>
           <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
           <td style="white-space:nowrap;">
             <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
@@ -662,6 +740,9 @@
         const btnClass = s.visited ? "btn-sm btn-outline" : "btn-sm btn-green";
         const btnText = s.visited ? "Desmarcar" : "Marcar visitada";
         const userNoteHtml = s.user_note ? `<div style="font-size:0.82rem; color:var(--accent); margin-top:0.2rem;">Nota: ${s.user_note}</div>` : "";
+        const delNoteBtn = s.user_note
+          ? `<button class="btn-sm btn-red" title="Borrar nota" data-store="${encodeURIComponent(s.name)}" onclick="deleteStoreNote(this)">✕ Nota</button>`
+          : "";
         return `
         <div style="padding:0.55rem 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem;">
           <div style="${s.visited ? 'opacity:0.75;' : ''}">
@@ -671,10 +752,13 @@
             <div class="muted">${s.notes || ""}</div>
             ${userNoteHtml}
           </div>
-          <div style="display:flex; gap:0.35rem; flex-shrink:0;">
+          <div style="display:flex; gap:0.35rem; flex-wrap:wrap; justify-content:flex-end; flex-shrink:0;">
+            <button class="btn-sm btn-outline" title="Registrar compra en esta tienda"
+              data-store="${encodeURIComponent(s.name)}" onclick="openBatchModal(decodeURIComponent(this.dataset.store))">+ Compra</button>
             <button class="btn-sm btn-outline" title="Nota personal"
               data-store="${encodeURIComponent(s.name)}" data-note="${encodeURIComponent(s.user_note || '')}"
               onclick="editStoreNote(this)">Nota</button>
+            ${delNoteBtn}
             <button class="${btnClass}" style="white-space:nowrap;"
               data-store="${encodeURIComponent(s.name)}" data-visited="${s.visited ? '1' : '0'}"
               onclick="toggleStoreVisited(this)">${btnText}</button>
@@ -898,6 +982,119 @@
       await loadDashboard();
     }
 
+    async function deleteStoreNote(btn) {
+      const name = decodeURIComponent(btn.dataset.store);
+      await fetch("/api/stores/note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, note: "" })
+      });
+      showToast("Nota eliminada.", "info");
+      await loadDashboard();
+    }
+
+    function openBatchModal(preselectedStore = "") {
+      const storeSel = document.getElementById("batch-store");
+      const stores = appData?.stores || [];
+      storeSel.innerHTML = `<option value="">Otra / Sin especificar</option>` +
+        stores.map(s => `<option value="${s.name.replace(/"/g, '&quot;')}">${s.city} — ${s.name}</option>`).join("");
+      if (preselectedStore) storeSel.value = preselectedStore;
+
+      document.getElementById("batch-mark-visited").checked = true;
+      const pending = appData?.pending || [];
+      const wList = document.getElementById("batch-wishlist-list");
+      wList.innerHTML = pending.length ? pending.map(i => `
+        <div style="display:flex; align-items:center; gap:0.5rem; background:#0f172a; padding:0.35rem 0.55rem; border-radius:8px; border:1px solid var(--border);">
+          <input type="checkbox" class="batch-w-check" data-id="${i.id}" style="flex:none; min-width:auto; width:16px; height:16px; accent-color:var(--green);" />
+          <span style="flex:1; font-size:0.84rem;">#${i.id} [${i.category}] <strong>${i.name}</strong></span>
+          <input type="number" class="batch-w-price" data-id="${i.id}" value="${i.max_price_jpy}" min="1" style="flex:0 0 95px; min-width:95px; padding:0.28rem 0.45rem; font-size:0.82rem;" />
+        </div>
+      `).join("") : `<div class="muted" style="font-size:0.83rem;">No hay artículos pendientes en wishlist.</div>`;
+
+      document.getElementById("batch-extra-list").innerHTML = "";
+      if (!pending.length) addBatchExtraRow();
+      document.getElementById("batch-modal-backdrop").classList.add("open");
+    }
+
+    function addBatchExtraRow() {
+      const row = document.createElement("div");
+      row.className = "batch-extra-row";
+      row.style.cssText = "display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center; background:#0f172a; padding:0.4rem; border-radius:8px; border:1px solid var(--border);";
+      row.innerHTML = `
+        <select class="bx-cat" style="flex:0 0 105px; min-width:90px; padding:0.3rem; font-size:0.8rem;">
+          <option value="BakuTech">BakuTech</option>
+          <option value="Bakugan">Bakugan</option>
+          <option value="Nintendo">Nintendo</option>
+          <option value="Otros">Otros</option>
+        </select>
+        <select class="bx-cond" style="flex:0 0 95px; min-width:85px; padding:0.3rem; font-size:0.8rem;">
+          <option value="Cualquiera">Cualquiera</option>
+          <option value="CIB">CIB</option>
+          <option value="Suelto">Suelto</option>
+          <option value="Junk">Junk</option>
+        </select>
+        <input class="bx-name" placeholder="Nombre del artículo" style="flex:1; min-width:130px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <input class="bx-price" type="number" min="1" placeholder="¥" style="flex:0 0 85px; min-width:80px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <button type="button" class="btn-sm btn-red" onclick="this.parentElement.remove()">✕</button>
+      `;
+      document.getElementById("batch-extra-list").appendChild(row);
+    }
+
+    function closeBatchModal() {
+      document.getElementById("batch-modal-backdrop").classList.remove("open");
+    }
+
+    async function submitBatchModal() {
+      const storeName = document.getElementById("batch-store").value;
+      const markVisited = document.getElementById("batch-mark-visited").checked;
+      const wishlistItems = [];
+      document.querySelectorAll(".batch-w-check:checked").forEach(chk => {
+        const id = Number(chk.dataset.id);
+        const priceEl = document.querySelector(`.batch-w-price[data-id="${id}"]`);
+        const price = Number(priceEl?.value || 0);
+        if (price > 0) wishlistItems.push({ id, paid_price_jpy: price });
+      });
+
+      const extraItems = [];
+      document.querySelectorAll(".batch-extra-row").forEach(row => {
+        const name = row.querySelector(".bx-name").value.trim();
+        const price = Number(row.querySelector(".bx-price").value || 0);
+        if (name && price > 0) {
+          extraItems.push({
+            category: row.querySelector(".bx-cat").value,
+            condition: row.querySelector(".bx-cond").value,
+            name,
+            paid_price_jpy: price
+          });
+        }
+      });
+
+      if (!wishlistItems.length && !extraItems.length) {
+        showToast("Marca algún artículo o añade uno extra con precio.", "error");
+        return;
+      }
+
+      const res = await fetch("/api/purchases/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          store_name: storeName,
+          mark_store_visited: markVisited,
+          wishlist_items: wishlistItems,
+          extra_items: extraItems,
+          notify_bot: true
+        })
+      });
+      if (!res.ok) {
+        showToast("Error registrando el lote de compras.", "error");
+        return;
+      }
+      const d = await res.json();
+      closeBatchModal();
+      showToast(`Lote de ${d.count} compras registrado.`, "success");
+      await loadDashboard();
+    }
+
     let _editingItemId = null;
 
     function openEditModal(id) {
@@ -1008,6 +1205,10 @@
     }
 
     document.addEventListener("keydown", (e) => {
+      if (document.getElementById("batch-modal-backdrop").classList.contains("open")) {
+        if (e.key === "Escape") closeBatchModal();
+        return;
+      }
       if (document.getElementById("edit-modal-backdrop").classList.contains("open")) {
         if (e.key === "Escape") closeEditModal();
         return;

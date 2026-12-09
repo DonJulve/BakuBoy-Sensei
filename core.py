@@ -77,14 +77,17 @@ def init_db() -> None:
                 paid_price_jpy INTEGER,
                 paid_price_eur REAL,
                 created_at TEXT NOT NULL,
-                purchased_at TEXT
+                purchased_at TEXT,
+                store_name TEXT
             )
             """
         )
-        # Migración por si existía la tabla sin columna 'condition'
+        # Migración por si existía la tabla sin columna 'condition' o 'store_name'
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(wishlist)").fetchall()}
         if "condition" not in cols:
             conn.execute("ALTER TABLE wishlist ADD COLUMN condition TEXT NOT NULL DEFAULT 'Cualquiera'")
+        if "store_name" not in cols:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN store_name TEXT")
 
         conn.execute(
             """
@@ -609,7 +612,7 @@ def build_balance_summary(target_date: date) -> str:
     with get_db_connection() as conn:
         today_items = conn.execute(
             """
-            SELECT id, category, name, paid_price_jpy, paid_price_eur
+            SELECT id, category, name, paid_price_jpy, paid_price_eur, store_name
             FROM wishlist
             WHERE purchased = 1 AND purchased_at LIKE ?
             ORDER BY purchased_at
@@ -631,8 +634,9 @@ def build_balance_summary(target_date: date) -> str:
         day_eur = sum(float(r["paid_price_eur"] or 0.0) for r in today_items)
         lines.append(f"\n*Compras del día ({len(today_items)}):*")
         for r in today_items:
+            store_tag = f" @ _{r['store_name']}_" if r["store_name"] else ""
             lines.append(
-                f"• `#{r['id']}` [{r['category']}] {r['name']} — "
+                f"• `#{r['id']}` [{r['category']}] {r['name']}{store_tag} — "
                 f"{format_jpy(int(r['paid_price_jpy'] or 0))} ({float(r['paid_price_eur'] or 0.0):.2f} €)"
             )
         lines.append(f"*Total del día:* {format_jpy(day_jpy)} ({day_eur:.2f} €)")

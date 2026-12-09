@@ -300,7 +300,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "*Evaluación y Wishlist:*\n"
         "• `/p <nombre> <yenes>` o `<nombre> <yenes>` — Evalúa precio, EUR, Tax-Free, links de mercado y botones rápidos.\n"
         "• `/add <cat> [CIB|Suelto|Junk] <nombre> <max_jpy>` — Añade objetivo.\n"
-        "• `/comprado <id_o_nombre> <pagado_jpy>` — Registra compra y actualiza presupuesto.\n"
+        "• `/comprado <id_o_nombre> <pagado_jpy>` — Registra compra de la wishlist.\n"
+        "• `/compra <cat> [CIB|Suelto|Junk] <nombre> <pagado_jpy>` — Compra directa sin wishlist.\n"
         "• `/lista` — Pendientes y presupuesto restante.\n"
         "• `/comprados` — Historial de artículos ya comprados.\n"
         "• `/presupuesto [eur]` — Consulta o cambia tu presupuesto en EUR.\n"
@@ -587,6 +588,68 @@ async def cmd_purchased(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     _, msg = await mark_item_purchased(item_id, paid_jpy)
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_direct_purchase(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /compra <cat> [CIB|Suelto|Junk] <nombre> <pagado_jpy>: compra fuera de wishlist."""
+    args = context.args
+    if not args or len(args) < 3:
+        await update.message.reply_text(
+            "Uso: `/compra <categoria> [CIB|Suelto|Junk] <nombre> <pagado_jpy>`\n"
+            "Ejemplo: `/compra BakuTech Suelto Leonidas 3500`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    paid_jpy = parse_yen_amount(args[-1])
+    if paid_jpy is None:
+        await update.message.reply_text("El último parámetro debe ser el precio pagado en yenes (ej. `3500`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    category = args[0].strip()
+    middle = args[1:-1]
+    condition = "Cualquiera"
+    if len(middle) >= 2 and middle[0].lower() in VALID_CONDITIONS:
+        condition = VALID_CONDITIONS[middle[0].lower()]
+        name = " ".join(middle[1:]).strip()
+    else:
+        name = " ".join(middle).strip()
+
+    if not name:
+        await update.message.reply_text("Debes indicar el nombre del artículo.")
+        return
+
+    rate, _, _ = await get_jpy_to_eur_rate()
+    paid_eur = round(paid_jpy * rate, 2)
+    now_iso = datetime.now(JST).isoformat()
+
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO wishlist (
+                category, name, condition, max_price_jpy,
+                purchased, paid_price_jpy, paid_price_eur,
+                created_at, purchased_at
+            )
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
+            """,
+            (category, name, condition, paid_jpy, paid_jpy, paid_eur, now_iso, now_iso),
+        )
+        conn.commit()
+        item_id = cur.lastrowid
+
+    budget = get_budget_summary()
+    warning = check_budget_warning(budget)
+    msg = (
+        f"*Compra directa registrada*\n"
+        f"• Artículo: `#{item_id}` [{category} | {condition}] *{name}*\n"
+        f"• Pagado: *{format_jpy(paid_jpy)}* (~*{paid_eur:.2f} €*)\n"
+        f"• *Restante:* *{budget['remaining_eur']:.2f} €*"
+    )
+    if warning:
+        msg += f"\n\n*{warning}*"
     await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
 
 
@@ -988,7 +1051,8 @@ async def post_init(application: Application) -> None:
         BotCommand("start", "Inicia el bot y muestra la ayuda"),
         BotCommand("p", "Evalúa precio, EUR, Tax-Free y links"),
         BotCommand("add", "Añade objetivo a la wishlist"),
-        BotCommand("comprado", "Registra compra y actualiza presupuesto"),
+        BotCommand("comprado", "Registra compra de la wishlist"),
+        BotCommand("compra", "Compra directa fuera de wishlist"),
         BotCommand("lista", "Pendientes y presupuesto restante"),
         BotCommand("comprados", "Historial de artículos ya comprados"),
         BotCommand("presupuesto", "Consulta o cambia presupuesto en EUR"),
@@ -1089,6 +1153,7 @@ def main() -> None:
     app.add_handler(CommandHandler("p", cmd_price))
     app.add_handler(CommandHandler("add", cmd_add))
     app.add_handler(CommandHandler("comprado", cmd_purchased))
+    app.add_handler(CommandHandler("compra", cmd_direct_purchase))
     app.add_handler(CommandHandler("lista", cmd_list))
     app.add_handler(CommandHandler("comprados", cmd_bought_history))
     app.add_handler(CommandHandler("presupuesto", cmd_budget))
