@@ -556,18 +556,38 @@ async def api_upload_receipt_photo(receipt_id: int, request: Request):
         raise HTTPException(status_code=400, detail="Formato de imagen no soportado (usa JPG, PNG o WEBP).")
 
     with get_db_connection() as conn:
-        rec = conn.execute("SELECT id FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+        rec = conn.execute("SELECT id, image_filename FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
         if rec is None:
             raise HTTPException(status_code=404, detail="Ticket no encontrado.")
 
+        old_file = rec["image_filename"]
         RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
         filename = f"ticket_{receipt_id}_{stamp}{ext}"
         (RECEIPTS_DIR / filename).write_bytes(data)
         conn.execute("UPDATE receipts SET image_filename = ? WHERE id = ?", (filename, receipt_id))
         conn.commit()
+        if old_file and Path(old_file).name == old_file:
+            (RECEIPTS_DIR / old_file).unlink(missing_ok=True)
 
     return {"ok": True, "receipt_id": receipt_id, "image_filename": filename}
+
+
+@app.delete("/api/receipts/{receipt_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_delete_receipt_photo(receipt_id: int):
+    with get_db_connection() as conn:
+        rec = conn.execute("SELECT id, image_filename FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Ticket no encontrado.")
+        old_file = rec["image_filename"]
+        conn.execute("UPDATE receipts SET image_filename = NULL WHERE id = ?", (receipt_id,))
+        linked = conn.execute("SELECT COUNT(*) AS cnt FROM wishlist WHERE receipt_id = ?", (receipt_id,)).fetchone()["cnt"]
+        if linked == 0:
+            conn.execute("DELETE FROM receipts WHERE id = ?", (receipt_id,))
+        conn.commit()
+        if old_file and Path(old_file).name == old_file:
+            (RECEIPTS_DIR / old_file).unlink(missing_ok=True)
+    return {"ok": True}
 
 
 @app.post("/api/wishlist/{item_id}/photo", dependencies=[Depends(verify_auth)])
@@ -605,12 +625,17 @@ async def api_upload_item_photo(item_id: int, request: Request):
             receipt_id = cur.lastrowid
             conn.execute("UPDATE wishlist SET receipt_id = ? WHERE id = ?", (receipt_id, item_id))
 
+        old_row = conn.execute("SELECT image_filename FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+        old_file = old_row["image_filename"] if old_row else None
+
         RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
         filename = f"ticket_{receipt_id}_{stamp}{ext}"
         (RECEIPTS_DIR / filename).write_bytes(data)
         conn.execute("UPDATE receipts SET image_filename = ? WHERE id = ?", (filename, receipt_id))
         conn.commit()
+        if old_file and Path(old_file).name == old_file:
+            (RECEIPTS_DIR / old_file).unlink(missing_ok=True)
 
     return {"ok": True, "receipt_id": receipt_id, "image_filename": filename}
 

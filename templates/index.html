@@ -929,8 +929,10 @@
     <div class="modal-box wide" style="text-align:center;" onclick="event.stopPropagation()">
       <h3 id="photo-modal-title" style="margin-bottom:0.75rem;">Ticket</h3>
       <img id="photo-modal-img" src="" alt="Ticket" style="max-width:100%; max-height:65vh; border-radius:8px; border:1px solid var(--border); object-fit:contain;" />
-      <div class="modal-actions" style="justify-content:center;">
+      <div class="modal-actions" style="justify-content:center; flex-wrap:wrap;">
         <a id="photo-modal-dl" href="#" target="_blank" class="badge" style="padding:0.45rem 0.85rem;">Abrir / Descargar</a>
+        <button type="button" class="btn-outline" onclick="replaceCurrentPhoto()">Cambiar foto</button>
+        <button type="button" class="btn-red" onclick="deleteCurrentPhoto()">Borrar foto</button>
         <button type="button" class="btn-outline" onclick="closePhotoModal()">Cerrar</button>
       </div>
     </div>
@@ -1037,7 +1039,7 @@
         const totalEur = items.length ? items.reduce((a, i) => a + Number(i.paid_price_eur || 0), 0) : Number(rec.total_eur || 0);
         const titleStore = rec.store_name ? ` · ${esc(rec.store_name)}` : "";
         const viewBtn = rec.image_filename
-          ? `<button class="btn-sm btn-green" onclick="openPhotoModal('${encodeURIComponent(rec.image_filename)}', 'Ticket #T${rec.id}${rec.store_name ? ' — ' + rec.store_name.replace(/'/g, '') : ''}')">Ver ticket</button>`
+          ? `<button class="btn-sm btn-green" onclick="openPhotoModal(${rec.id}, '${encodeURIComponent(rec.image_filename)}', 'Ticket #T${rec.id}${rec.store_name ? ' — ' + rec.store_name.replace(/'/g, '') : ''}')">Ver ticket</button>`
           : "";
         const uploadLabel = rec.image_filename ? "Cambiar foto" : "+ Ticket";
         bRows.push(`
@@ -1605,7 +1607,10 @@
       await loadDashboard();
     }
 
-    function openPhotoModal(encodedFilename, title) {
+    let _currentPhotoReceiptId = null;
+
+    function openPhotoModal(receiptId, encodedFilename, title) {
+      _currentPhotoReceiptId = receiptId;
       const url = `/api/receipts/image/${encodedFilename}`;
       document.getElementById("photo-modal-title").textContent = title || "Ticket";
       document.getElementById("photo-modal-img").src = url;
@@ -1614,8 +1619,33 @@
     }
 
     function closePhotoModal() {
+      _currentPhotoReceiptId = null;
       document.getElementById("photo-modal-backdrop").classList.remove("open");
       document.getElementById("photo-modal-img").src = "";
+    }
+
+    function replaceCurrentPhoto() {
+      if (!_currentPhotoReceiptId) return;
+      const id = _currentPhotoReceiptId;
+      closePhotoModal();
+      triggerTicketUpload("receipt", id);
+    }
+
+    async function deleteCurrentPhoto() {
+      if (!_currentPhotoReceiptId) return;
+      const id = _currentPhotoReceiptId;
+      closePhotoModal();
+      const ok = await openModal({
+        title: "Borrar foto del ticket",
+        desc: `¿Seguro que quieres eliminar la foto del Ticket #T${id} del servidor?`,
+        okText: "Borrar foto",
+        okClass: "btn-red"
+      });
+      if (!ok) return;
+      const res = await apiFetch(`/api/receipts/${id}/photo`, { method: "DELETE" });
+      if (!res) return;
+      showToast("Foto del ticket eliminada.", "info");
+      await loadDashboard();
     }
 
     let _editingItemId = null;
