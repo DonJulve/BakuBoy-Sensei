@@ -34,6 +34,7 @@ WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "hunter.db")))
+RECEIPTS_DIR = Path(os.getenv("RECEIPTS_DIR", str(DATA_DIR / "receipts")))
 STORES_PATH = Path(os.getenv("STORES_PATH", str(BASE_DIR / "stores.json")))
 ITINERARY_PATH = Path(os.getenv("ITINERARY_PATH", str(BASE_DIR / "itinerary.json")))
 
@@ -64,7 +65,21 @@ def get_db_connection() -> sqlite3.Connection:
 
 def init_db() -> None:
     """Inicializa tablas y aplica migraciones ligeras si son necesarias."""
+    RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
     with get_db_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS receipts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                store_name TEXT,
+                total_jpy INTEGER NOT NULL DEFAULT 0,
+                total_eur REAL NOT NULL DEFAULT 0.0,
+                tax_free INTEGER NOT NULL DEFAULT 0,
+                image_filename TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS wishlist (
@@ -79,11 +94,12 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 purchased_at TEXT,
                 store_name TEXT,
-                tax_free INTEGER NOT NULL DEFAULT 0
+                tax_free INTEGER NOT NULL DEFAULT 0,
+                receipt_id INTEGER
             )
             """
         )
-        # Migración por si existía la tabla sin columna 'condition', 'store_name' o 'tax_free'
+        # Migración por si existía la tabla sin alguna columna nueva
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(wishlist)").fetchall()}
         if "condition" not in cols:
             conn.execute("ALTER TABLE wishlist ADD COLUMN condition TEXT NOT NULL DEFAULT 'Cualquiera'")
@@ -95,6 +111,8 @@ def init_db() -> None:
                 "UPDATE wishlist SET tax_free = 1 WHERE purchased = 1 AND paid_price_jpy >= ?",
                 (TAX_FREE_MIN_JPY,),
             )
+        if "receipt_id" not in cols:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN receipt_id INTEGER")
 
         conn.execute(
             """

@@ -36,7 +36,7 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
    - **Auto-backup SQLite:** envía `hunter.db` por Telegram cada 2 días a las 23:30 JST (y bajo demanda con `/backup`).
 
 5. **Dashboard Web (`bakuboy-sensei-web`)**
-   - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **registro de compra / lote en tienda**, **deshacer compra**, borrar individual y **vaciar compras**).
+   - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras **agrupado por ticket/lote (`#T1`, `#T2`...)** con **subida y visor de fotos de tickets** almacenadas en `./data/receipts/`, **deshacer compra**, borrar individual y **vaciar compras**.
    - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida, **checklist de maleta de vuelta** y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **atajos de Google Maps "Cerca en Maps"** (Hard Off, Book Off, Suruga-ya, Mandarake), **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y **itinerario completo desplegable**.
    - **Reloj dual `JP / ES`** en la cabecera, **modal "Guía JP / Frases"** (tarjetas en pantalla grande para enseñar al dependiente, chips de copia en 1 toque en japonés y glosario de etiquetas), botones para enviar itinerario/balance al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
    - Diseño **totalmente responsive para móvil**, modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
@@ -58,7 +58,7 @@ BakuBoy-Sensei/
 ├── .env.example          # Plantilla de variables de entorno
 ├── stores.json           # Catálogo de tiendas clave
 ├── itinerary.json        # Ruta diaria del 16 dic 2026 al 2 ene 2027
-└── data/                 # Volumen persistente con hunter.db
+└── data/                 # Volumen persistente con hunter.db y receipts/ (fotos de tickets)
 ```
 
 ---
@@ -92,6 +92,7 @@ BakuBoy-Sensei/
 | `/frases` | Frases útiles en japonés para enseñar al dependiente. | `/frases` |
 | `/backup` | Envía una copia de `hunter.db` por Telegram. | `/backup` |
 | **Enviar Ubicación** | Las 3 tiendas más cercanas con Google Maps. | *(Clip -> Ubicación)* |
+| **Enviar Foto de Ticket** | Guarda la foto en `./data/receipts/` asociada al último ticket (o indica `T1` / `#5` en el pie). | *(Adjuntar foto)* |
 
 ---
 

@@ -37,6 +37,7 @@ from core import (
     ALLOWED_USER_ID,
     DB_PATH,
     JST,
+    RECEIPTS_DIR,
     STORES_PATH,
     TAX_FREE_MIN_JPY,
     TELEGRAM_BOT_TOKEN,
@@ -324,7 +325,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/japones` — Glosario rápido para etiquetas de tiendas japonesas.\n"
         "• `/frases` — Frases en japonés para enseñar al dependiente en tienda.\n"
         "• `/backup` — Descarga copia de seguridad de tu base de datos.\n"
-        "• *Enviar ubicación* — Las 3 tiendas más cercanas con enlace a Maps."
+        "• *Enviar ubicación* — Las 3 tiendas más cercanas con enlace a Maps.\n"
+        "• *Enviar foto* — Guarda el ticket en el servidor (añade `T1` o `#5` en el pie para asociarlo)."
     )
     await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
@@ -1176,6 +1178,80 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     )
 
 
+@restricted
+async def handle_receipt_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Guarda una foto de ticket enviada por Telegram en data/receipts y la asocia a un ticket/compra."""
+    if not update.message or not update.message.photo:
+        return
+
+    caption = (update.message.caption or "").strip()
+    RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
+    now_iso = datetime.now(JST).isoformat()
+    stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
+
+    receipt_id = None
+    target_desc = ""
+
+    with get_db_connection() as conn:
+        m_ticket = re.search(r"\bT(\d+)\b", caption, re.IGNORECASE)
+        m_item = re.search(r"#?(\d+)\b", caption) if not m_ticket else None
+
+        if m_ticket:
+            tid = int(m_ticket.group(1))
+            rec = conn.execute("SELECT id, store_name FROM receipts WHERE id = ?", (tid,)).fetchone()
+            if rec:
+                receipt_id = rec["id"]
+                target_desc = f"Ticket `#T{receipt_id}`" + (f" ({md_escape(rec['store_name'])})" if rec["store_name"] else "")
+        elif m_item:
+            iid = int(m_item.group(1))
+            item = conn.execute("SELECT * FROM wishlist WHERE id = ? AND purchased = 1", (iid,)).fetchone()
+            if item:
+                receipt_id = item["receipt_id"]
+                if not receipt_id:
+                    cur = conn.execute(
+                        "INSERT INTO receipts (store_name, total_jpy, total_eur, tax_free, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (item["store_name"], int(item["paid_price_jpy"] or 0), float(item["paid_price_eur"] or 0.0), int(item["tax_free"] or 0), item["purchased_at"] or now_iso),
+                    )
+                    receipt_id = cur.lastrowid
+                    conn.execute("UPDATE wishlist SET receipt_id = ? WHERE id = ?", (receipt_id, iid))
+                target_desc = f"Ticket `#T{receipt_id}` (compra `#{iid}` {md_escape(item['name'])})"
+
+        if receipt_id is None:
+            latest_rec = conn.execute("SELECT id, store_name FROM receipts ORDER BY id DESC LIMIT 1").fetchone()
+            if latest_rec:
+                receipt_id = latest_rec["id"]
+                target_desc = f"último ticket `#T{receipt_id}`" + (f" ({md_escape(latest_rec['store_name'])})" if latest_rec["store_name"] else "")
+            else:
+                latest_item = conn.execute("SELECT * FROM wishlist WHERE purchased = 1 ORDER BY purchased_at DESC LIMIT 1").fetchone()
+                if latest_item:
+                    cur = conn.execute(
+                        "INSERT INTO receipts (store_name, total_jpy, total_eur, tax_free, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (latest_item["store_name"], int(latest_item["paid_price_jpy"] or 0), float(latest_item["paid_price_eur"] or 0.0), int(latest_item["tax_free"] or 0), latest_item["purchased_at"] or now_iso),
+                    )
+                    receipt_id = cur.lastrowid
+                    conn.execute("UPDATE wishlist SET receipt_id = ? WHERE id = ?", (receipt_id, latest_item["id"]))
+                    target_desc = f"Ticket `#T{receipt_id}` (compra `#{latest_item['id']}` {md_escape(latest_item['name'])})"
+                else:
+                    store_label = caption[:80] if caption else "Ticket suelto"
+                    cur = conn.execute(
+                        "INSERT INTO receipts (store_name, total_jpy, total_eur, tax_free, created_at) VALUES (?, 0, 0.0, 0, ?)",
+                        (store_label, now_iso),
+                    )
+                    receipt_id = cur.lastrowid
+                    target_desc = f"Ticket `#T{receipt_id}` ({md_escape(store_label)})"
+
+        filename = f"ticket_{receipt_id}_{stamp}.jpg"
+        tg_file = await update.message.photo[-1].get_file()
+        await tg_file.download_to_drive(str(RECEIPTS_DIR / filename))
+        conn.execute("UPDATE receipts SET image_filename = ? WHERE id = ?", (filename, receipt_id))
+        conn.commit()
+
+    await update.message.reply_text(
+        f"*Foto de ticket guardada en el servidor*\n• Asociada a: {target_desc}\n• Archivo: `{filename}`",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Manejador global de errores para evitar que el polling se detenga."""
     logger.error("Excepción no controlada: %s", context.error, exc_info=context.error)
@@ -1317,6 +1393,7 @@ def main() -> None:
     app.add_handler(CommandHandler("backup", cmd_backup))
     app.add_handler(CallbackQueryHandler(handle_inline_callback))
     app.add_handler(MessageHandler(filters.LOCATION, handle_location))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_receipt_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_direct_price_text))
     app.add_error_handler(error_handler)
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -23,6 +23,7 @@ from core import (
     DB_PATH,
     ITINERARY_PATH,
     JST,
+    RECEIPTS_DIR,
     STORES_PATH,
     TAX_FREE_MIN_JPY,
     VALID_CONDITIONS,
@@ -166,6 +167,12 @@ async def api_dashboard():
                 "SELECT * FROM wishlist WHERE purchased = 1 ORDER BY purchased_at DESC"
             ).fetchall()
         ]
+        receipts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM receipts ORDER BY id DESC"
+            ).fetchall()
+        ]
 
     today_jst = datetime.now(JST).date()
     visited = get_visited_stores()
@@ -184,6 +191,7 @@ async def api_dashboard():
         "budget": budget,
         "pending": pending,
         "purchased": purchased,
+        "receipts": receipts,
         "stores": stores,
         "itinerary": itinerary,
         "today_jst": today_jst.isoformat(),
@@ -364,7 +372,8 @@ async def api_unbuy_wishlist(item_id: int):
                 paid_price_eur = NULL,
                 purchased_at = NULL,
                 store_name = NULL,
-                tax_free = 0
+                tax_free = 0,
+                receipt_id = NULL
             WHERE id = ?
             """,
             (item_id,),
@@ -391,6 +400,7 @@ async def api_toggle_item_taxfree(item_id: int, payload: TaxFreeTogglePayload):
 async def api_clear_purchases():
     with get_db_connection() as conn:
         cur = conn.execute("DELETE FROM wishlist WHERE purchased = 1")
+        conn.execute("DELETE FROM receipts")
         conn.commit()
         deleted = cur.rowcount
     if deleted > 0:
@@ -413,6 +423,15 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
     is_tf = 1 if (payload.tax_free if payload.tax_free is not None else batch_total_jpy >= TAX_FREE_MIN_JPY) else 0
 
     with get_db_connection() as conn:
+        cur_rec = conn.execute(
+            """
+            INSERT INTO receipts (store_name, total_jpy, total_eur, tax_free, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (store_name, batch_total_jpy, round(batch_total_jpy * rate, 2), is_tf, now_iso),
+        )
+        receipt_id = cur_rec.lastrowid
+
         for wi in payload.wishlist_items:
             row = conn.execute(
                 "SELECT id, category, name FROM wishlist WHERE id = ? AND purchased = 0",
@@ -429,10 +448,11 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                     paid_price_eur = ?,
                     purchased_at = ?,
                     store_name = ?,
-                    tax_free = ?
+                    tax_free = ?,
+                    receipt_id = ?
                 WHERE id = ?
                 """,
-                (wi.paid_price_jpy, paid_eur, now_iso, store_name, is_tf, wi.id),
+                (wi.paid_price_jpy, paid_eur, now_iso, store_name, is_tf, receipt_id, wi.id),
             )
             recorded.append((wi.id, row["category"], row["name"], wi.paid_price_jpy, paid_eur))
 
@@ -444,9 +464,9 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                 INSERT INTO wishlist (
                     category, name, condition, max_price_jpy,
                     purchased, paid_price_jpy, paid_price_eur,
-                    created_at, purchased_at, store_name, tax_free
+                    created_at, purchased_at, store_name, tax_free, receipt_id
                 )
-                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ex.category.strip(),
@@ -459,9 +479,20 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                     now_iso,
                     store_name,
                     is_tf,
+                    receipt_id,
                 ),
             )
             recorded.append((cur.lastrowid, ex.category.strip(), ex.name.strip(), ex.paid_price_jpy, paid_eur))
+
+        if not recorded:
+            conn.execute("DELETE FROM receipts WHERE id = ?", (receipt_id,))
+        else:
+            real_jpy = sum(r[3] for r in recorded)
+            real_eur = round(sum(r[4] for r in recorded), 2)
+            conn.execute(
+                "UPDATE receipts SET total_jpy = ?, total_eur = ? WHERE id = ?",
+                (real_jpy, real_eur, receipt_id),
+            )
 
         conn.commit()
 
@@ -497,7 +528,101 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
             lines.append(f"*{warning}*")
         await notify_telegram("\n".join(lines))
 
-    return {"ok": True, "count": len(recorded)}
+    return {"ok": True, "count": len(recorded), "receipt_id": receipt_id}
+
+
+def _detect_image_ext(data: bytes) -> Optional[str]:
+    """Detecta el formato de imagen por cabecera mágica."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return ".webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return ".heic"
+    return None
+
+
+@app.post("/api/receipts/{receipt_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_upload_receipt_photo(receipt_id: int, request: Request):
+    data = await request.body()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Imagen vacía o mayor de 15 MB.")
+    ext = _detect_image_ext(data)
+    if not ext:
+        raise HTTPException(status_code=400, detail="Formato de imagen no soportado (usa JPG, PNG o WEBP).")
+
+    with get_db_connection() as conn:
+        rec = conn.execute("SELECT id FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Ticket no encontrado.")
+
+        RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
+        filename = f"ticket_{receipt_id}_{stamp}{ext}"
+        (RECEIPTS_DIR / filename).write_bytes(data)
+        conn.execute("UPDATE receipts SET image_filename = ? WHERE id = ?", (filename, receipt_id))
+        conn.commit()
+
+    return {"ok": True, "receipt_id": receipt_id, "image_filename": filename}
+
+
+@app.post("/api/wishlist/{item_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_upload_item_photo(item_id: int, request: Request):
+    data = await request.body()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Imagen vacía o mayor de 15 MB.")
+    ext = _detect_image_ext(data)
+    if not ext:
+        raise HTTPException(status_code=400, detail="Formato de imagen no soportado (usa JPG, PNG o WEBP).")
+
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM wishlist WHERE id = ? AND purchased = 1", (item_id,)
+        ).fetchone()
+        if item is None:
+            raise HTTPException(status_code=404, detail="Compra no encontrada.")
+
+        receipt_id = item["receipt_id"]
+        if not receipt_id:
+            now_iso = item["purchased_at"] or datetime.now(JST).isoformat()
+            cur = conn.execute(
+                """
+                INSERT INTO receipts (store_name, total_jpy, total_eur, tax_free, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    item["store_name"],
+                    int(item["paid_price_jpy"] or 0),
+                    float(item["paid_price_eur"] or 0.0),
+                    int(item["tax_free"] or 0),
+                    now_iso,
+                ),
+            )
+            receipt_id = cur.lastrowid
+            conn.execute("UPDATE wishlist SET receipt_id = ? WHERE id = ?", (receipt_id, item_id))
+
+        RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
+        filename = f"ticket_{receipt_id}_{stamp}{ext}"
+        (RECEIPTS_DIR / filename).write_bytes(data)
+        conn.execute("UPDATE receipts SET image_filename = ? WHERE id = ?", (filename, receipt_id))
+        conn.commit()
+
+    return {"ok": True, "receipt_id": receipt_id, "image_filename": filename}
+
+
+@app.get("/api/receipts/image/{filename}", dependencies=[Depends(verify_auth)])
+async def api_get_receipt_image(filename: str):
+    if Path(filename).name != filename:
+        raise HTTPException(status_code=400, detail="Nombre de archivo inválido.")
+    target = RECEIPTS_DIR / filename
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada.")
+    return FileResponse(target)
 
 
 @app.get("/api/backup", dependencies=[Depends(verify_auth)])

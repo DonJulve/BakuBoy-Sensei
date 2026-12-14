@@ -720,6 +720,7 @@
             <button class="btn-sm btn-green" onclick="openBatchModal()">+ Compra / Lote</button>
             <button class="btn-sm btn-red" onclick="clearPurchases()">Vaciar compras</button>
           </div>
+          <input id="ticket-photo-input" type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleTicketPhotoInput(this)" />
         </div>
         <div style="overflow-x:auto;">
           <table>
@@ -869,6 +870,10 @@
         <div id="batch-taxfree-summary" class="eval-box muted" style="margin-top:0.2rem; padding:0.6rem 0.75rem; font-size:0.84rem;">
           Selecciona artículos o añade extras para calcular el total y el Tax-Free.
         </div>
+        <div>
+          <label class="muted" style="display:block; margin-bottom:0.25rem;">Foto del ticket (opcional — se guarda en tu servidor)</label>
+          <input id="batch-photo" type="file" accept="image/*" capture="environment" style="width:100%; padding:0.35rem; font-size:0.82rem;" />
+        </div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-outline" onclick="closeBatchModal()">Cancelar</button>
@@ -917,6 +922,17 @@
       <div id="jp-card-ja" style="font-size:1.75rem; font-weight:700; line-height:1.45; color:#fff; margin-bottom:0.75rem;"></div>
       <div id="jp-card-ro" class="muted" style="font-size:0.9rem; margin-bottom:1.25rem;"></div>
       <button type="button" class="btn-outline" onclick="closeJpCard()">Volver</button>
+    </div>
+  </div>
+
+  <div id="photo-modal-backdrop" class="modal-backdrop" style="z-index:1006;" onclick="if (event.target === this) closePhotoModal()">
+    <div class="modal-box wide" style="text-align:center;" onclick="event.stopPropagation()">
+      <h3 id="photo-modal-title" style="margin-bottom:0.75rem;">Ticket</h3>
+      <img id="photo-modal-img" src="" alt="Ticket" style="max-width:100%; max-height:65vh; border-radius:8px; border:1px solid var(--border); object-fit:contain;" />
+      <div class="modal-actions" style="justify-content:center;">
+        <a id="photo-modal-dl" href="#" target="_blank" class="badge" style="padding:0.45rem 0.85rem;">Abrir / Descargar</a>
+        <button type="button" class="btn-outline" onclick="closePhotoModal()">Cerrar</button>
+      </div>
     </div>
   </div>
 
@@ -1000,18 +1016,81 @@
         </tr>`;
       }).join("") : `<tr><td colspan="7" class="muted">No hay artículos pendientes.</td></tr>`;
 
+      const receiptsMap = new Map((appData.receipts || []).map(r => [r.id, r]));
+      const groupedByReceipt = new Map();
+      const ungroupedPurchased = [];
+      purchased.forEach(item => {
+        if (item.receipt_id && receiptsMap.has(item.receipt_id)) {
+          if (!groupedByReceipt.has(item.receipt_id)) groupedByReceipt.set(item.receipt_id, []);
+          groupedByReceipt.get(item.receipt_id).push(item);
+        } else {
+          ungroupedPurchased.push(item);
+        }
+      });
+
+      const bRows = [];
+      // 1. Tickets agrupados (ordenados por receipt_id descendente)
+      const allReceipts = (appData.receipts || []).filter(r => groupedByReceipt.has(r.id) || r.image_filename);
+      allReceipts.forEach(rec => {
+        const items = groupedByReceipt.get(rec.id) || [];
+        const totalJpy = items.length ? items.reduce((a, i) => a + Number(i.paid_price_jpy || 0), 0) : Number(rec.total_jpy || 0);
+        const totalEur = items.length ? items.reduce((a, i) => a + Number(i.paid_price_eur || 0), 0) : Number(rec.total_eur || 0);
+        const titleStore = rec.store_name ? ` · ${esc(rec.store_name)}` : "";
+        const viewBtn = rec.image_filename
+          ? `<button class="btn-sm btn-green" onclick="openPhotoModal('${encodeURIComponent(rec.image_filename)}', 'Ticket #T${rec.id}${rec.store_name ? ' — ' + rec.store_name.replace(/'/g, '') : ''}')">Ver ticket</button>`
+          : "";
+        const uploadLabel = rec.image_filename ? "Cambiar foto" : "+ Ticket";
+        bRows.push(`
+          <tr style="background:rgba(56, 189, 248, 0.08);">
+            <td colspan="4" style="padding:0.5rem 0.45rem;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                <div>
+                  <strong style="color:var(--accent);">Ticket #T${rec.id}</strong>${titleStore}
+                  <span class="muted">(${items.length} art. · ${fmtJpy(totalJpy)} / ${totalEur.toFixed(2)} €)</span>
+                </div>
+                <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+                  ${viewBtn}
+                  <button class="btn-sm btn-outline" onclick="triggerTicketUpload('receipt', ${rec.id})">${uploadLabel}</button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        `);
+        items.forEach(item => {
+          bRows.push(`
+            <tr>
+              <td>#${item.id}</td>
+              <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong></td>
+              <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
+              <td style="white-space:nowrap;">
+                <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+                <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
+                <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
+              </td>
+            </tr>
+          `);
+        });
+      });
+
+      // 2. Compras individuales sin ticket agrupado
+      ungroupedPurchased.forEach(item => {
+        bRows.push(`
+          <tr>
+            <td>#${item.id}</td>
+            <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
+            <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
+            <td style="white-space:nowrap;">
+              <button class="btn-sm btn-outline" title="Subir foto de ticket" onclick="triggerTicketUpload('item', ${item.id})">Ticket</button>
+              <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+              <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
+              <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
+            </td>
+          </tr>
+        `);
+      });
+
       const bBody = document.getElementById("bought-tbody");
-      bBody.innerHTML = purchased.length ? purchased.map(item => `
-        <tr>
-          <td>#${item.id}</td>
-          <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
-          <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
-          <td style="white-space:nowrap;">
-            <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
-            <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
-            <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
-          </td>
-        </tr>`).join("") : `<tr><td colspan="4" class="muted">Aún no hay compras registradas.</td></tr>`;
+      bBody.innerHTML = bRows.length ? bRows.join("") : `<tr><td colspan="4" class="muted">Aún no hay compras registradas.</td></tr>`;
 
       const tf = appData.tax_free_summary || { count: 0, total_paid_jpy: 0, total_paid_eur: 0, total_refund_jpy: 0, total_refund_eur: 0, items: [] };
       document.getElementById("tf-header-badge").textContent = `(${tf.count} elegibles)`;
@@ -1369,6 +1448,8 @@
       `).join("") : `<div class="muted" style="font-size:0.83rem;">No hay artículos pendientes en wishlist.</div>`;
 
       document.getElementById("batch-extra-list").innerHTML = "";
+      const photoEl = document.getElementById("batch-photo");
+      if (photoEl) photoEl.value = "";
       if (!pending.length) addBatchExtraRow();
       updateBatchSummary();
       document.getElementById("batch-modal-backdrop").classList.add("open");
@@ -1485,9 +1566,56 @@
       if (btn) btn.disabled = false;
       if (!res) return;
       const d = await res.json();
+      const photoFile = document.getElementById("batch-photo")?.files?.[0];
+      if (photoFile && d.receipt_id) {
+        const upRes = await apiFetch(`/api/receipts/${d.receipt_id}/photo`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: photoFile
+        });
+        if (upRes) showToast("Foto del ticket guardada.", "success");
+      }
       closeBatchModal();
-      showToast(`Lote de ${d.count} compras registrado.`, "success");
+      showToast(`Lote #T${d.receipt_id} (${d.count} compras) registrado.`, "success");
       await loadDashboard();
+    }
+
+    let _ticketUploadTarget = null;
+
+    function triggerTicketUpload(kind, id) {
+      _ticketUploadTarget = { kind, id };
+      document.getElementById("ticket-photo-input").click();
+    }
+
+    async function handleTicketPhotoInput(input) {
+      const file = input.files?.[0];
+      input.value = "";
+      if (!file || !_ticketUploadTarget) return;
+      const { kind, id } = _ticketUploadTarget;
+      _ticketUploadTarget = null;
+      const endpoint = kind === "receipt" ? `/api/receipts/${id}/photo` : `/api/wishlist/${id}/photo`;
+      showToast("Subiendo foto del ticket...", "info");
+      const res = await apiFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file
+      });
+      if (!res) return;
+      showToast("Ticket guardado en tu servidor.", "success");
+      await loadDashboard();
+    }
+
+    function openPhotoModal(encodedFilename, title) {
+      const url = `/api/receipts/image/${encodedFilename}`;
+      document.getElementById("photo-modal-title").textContent = title || "Ticket";
+      document.getElementById("photo-modal-img").src = url;
+      document.getElementById("photo-modal-dl").href = url;
+      document.getElementById("photo-modal-backdrop").classList.add("open");
+    }
+
+    function closePhotoModal() {
+      document.getElementById("photo-modal-backdrop").classList.remove("open");
+      document.getElementById("photo-modal-img").src = "";
     }
 
     let _editingItemId = null;
@@ -1619,6 +1747,10 @@
     }
 
     document.addEventListener("keydown", (e) => {
+      if (document.getElementById("photo-modal-backdrop").classList.contains("open")) {
+        if (e.key === "Escape") closePhotoModal();
+        return;
+      }
       if (document.getElementById("jp-card-backdrop").classList.contains("open")) {
         if (e.key === "Escape") closeJpCard();
         return;
