@@ -31,31 +31,79 @@
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
+      overflow-x: clip;
     }
 
     header {
       background: #020617;
       border-bottom: 1px solid var(--border);
-      padding: 1rem 1.5rem;
+      padding: 0.9rem 1.25rem;
+    }
+
+    .header-inner {
+      max-width: 1150px;
+      margin: 0 auto;
       display: flex;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .header-top {
+      display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 1rem;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+
+    .header-brand img {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
     header h1 {
       margin: 0;
-      font-size: 1.25rem;
+      font-size: 1.2rem;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .header-actions button {
+      padding: 0.42rem 0.7rem;
+      font-size: 0.84rem;
     }
 
     .badge {
       background: #0f172a;
       border: 1px solid var(--border);
-      padding: 0.35rem 0.7rem;
+      padding: 0.3rem 0.65rem;
       border-radius: 999px;
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       color: var(--accent);
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     main {
@@ -68,7 +116,7 @@
 
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
       gap: 1.25rem;
     }
 
@@ -77,6 +125,33 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 1.15rem;
+      min-width: 0;
+    }
+
+    .store-row {
+      padding: 0.6rem 0;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+
+    .store-actions {
+      display: flex;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      flex-shrink: 0;
+    }
+
+    .tf-item-row {
+      padding: 0.45rem 0;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
     }
 
     .card h2 {
@@ -412,24 +487,138 @@
       border-color: var(--accent); color: var(--text);
       background: rgba(56, 189, 248, 0.1);
     }
+
+    @media (max-width: 640px) {
+      header {
+        padding: 0.75rem 0.85rem;
+      }
+
+      header h1 {
+        font-size: 1.05rem;
+      }
+
+      .header-brand img {
+        width: 30px;
+        height: 30px;
+      }
+
+      .header-top {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.5rem;
+      }
+
+      .badge {
+        text-align: center;
+        font-size: 0.78rem;
+        padding: 0.25rem 0.55rem;
+      }
+
+      .header-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.4rem;
+      }
+
+      .header-actions button {
+        width: 100%;
+        padding: 0.45rem 0.4rem;
+        font-size: 0.78rem;
+        text-align: center;
+      }
+
+      main {
+        padding: 0.75rem;
+        gap: 0.85rem;
+      }
+
+      .grid-2 {
+        gap: 0.85rem;
+      }
+
+      .card {
+        padding: 0.9rem;
+      }
+
+      input,
+      select {
+        font-size: 16px;
+        min-width: 0;
+      }
+
+      form.inline-form button[type="submit"] {
+        width: 100%;
+      }
+
+      #wishlist-search {
+        flex: 1 1 100% !important;
+      }
+
+      th,
+      td {
+        padding: 0.45rem 0.35rem;
+        font-size: 0.82rem;
+      }
+
+      .store-row {
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+
+      .store-actions {
+        width: 100%;
+        justify-content: flex-start;
+      }
+
+      .tf-item-row {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      #toast-container {
+        left: 0.75rem;
+        right: 0.75rem;
+        bottom: 0.75rem;
+        max-width: none;
+      }
+
+      .modal-box {
+        padding: 1rem;
+      }
+
+      .modal-actions {
+        flex-wrap: wrap;
+      }
+
+      .modal-actions button {
+        flex: 1;
+      }
+    }
   </style>
 </head>
 
 <body>
   <header>
-    <div style="display:flex; align-items:center; gap:0.75rem;">
-      <img src="/static/icon.jpg" alt="Icono"
-        style="width:36px; height:36px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
-      <h1>BakuBoy-Sensei — Dashboard</h1>
-    </div>
-    <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
-      <span id="fx-badge" class="badge">Cargando FX...</span>
-      <button class="btn-outline" onclick="notifyToday()">Itinerario hoy al Bot</button>
-      <button class="btn-outline" onclick="notifyBalance()">Balance compras al Bot</button>
-      <button class="btn-outline" onclick="downloadExcel()">Excel (.xlsx)</button>
-      <button class="btn-outline" onclick="downloadBackup()">Backup (.db)</button>
-      <button class="btn-outline" onclick="document.getElementById('restore-file').click()">Restaurar (.db)</button>
-      <input id="restore-file" type="file" accept=".db,.sqlite,.sqlite3" style="display:none;" onchange="handleRestoreFile(this)" />
+    <div class="header-inner">
+      <div class="header-top">
+        <div class="header-brand">
+          <img src="/static/icon.jpg" alt="Icono" />
+          <h1>BakuBoy-Sensei — Dashboard</h1>
+        </div>
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+          <span id="clock-badge" class="badge" style="color:var(--text);">JP --:-- · ES --:--</span>
+          <span id="fx-badge" class="badge">Cargando FX...</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="btn-outline" onclick="openJpGuide()">Guía JP / Frases</button>
+        <button class="btn-outline" onclick="notifyToday()">Itinerario hoy al Bot</button>
+        <button class="btn-outline" onclick="notifyBalance()">Balance compras al Bot</button>
+        <button class="btn-outline" onclick="downloadExcel()">Excel (.xlsx)</button>
+        <button class="btn-outline" onclick="downloadBackup()">Backup (.db)</button>
+        <button class="btn-outline" onclick="document.getElementById('restore-file').click()">Restaurar (.db)</button>
+        <input id="restore-file" type="file" accept=".db,.sqlite,.sqlite3" style="display:none;" onchange="handleRestoreFile(this)" />
+      </div>
     </div>
   </header>
 
@@ -557,7 +746,18 @@
             <span>Ocultar visitadas</span>
           </label>
         </div>
-        <div id="itinerary-banner" class="eval-box muted" style="margin-top:0; margin-bottom:0.7rem; padding:0.55rem 0.75rem; font-size:0.84rem;"></div>
+        <div id="itinerary-banner" class="eval-box muted" style="margin-top:0; margin-bottom:0.5rem; padding:0.55rem 0.75rem; font-size:0.84rem;"></div>
+        <details style="margin-bottom:0.65rem; font-size:0.83rem;">
+          <summary style="cursor:pointer; color:var(--accent); user-select:none;">Ver itinerario completo (16 dic – 2 ene)</summary>
+          <div id="full-itinerary-list" class="eval-box" style="margin-top:0.4rem; padding:0.55rem 0.75rem; display:grid; gap:0.35rem;"></div>
+        </details>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center; margin-bottom:0.65rem;">
+          <span class="muted" style="font-size:0.78rem;">Cerca en Maps:</span>
+          <a class="badge" style="font-size:0.76rem; padding:0.2rem 0.55rem;" target="_blank" href="https://www.google.com/maps/search/?api=1&query=Hard+Off+near+me">Hard Off</a>
+          <a class="badge" style="font-size:0.76rem; padding:0.2rem 0.55rem;" target="_blank" href="https://www.google.com/maps/search/?api=1&query=Book+Off+near+me">Book Off</a>
+          <a class="badge" style="font-size:0.76rem; padding:0.2rem 0.55rem;" target="_blank" href="https://www.google.com/maps/search/?api=1&query=Suruga-ya+near+me">Suruga-ya</a>
+          <a class="badge" style="font-size:0.76rem; padding:0.2rem 0.55rem;" target="_blank" href="https://www.google.com/maps/search/?api=1&query=Mandarake+near+me">Mandarake</a>
+        </div>
         <input id="store-search" placeholder="Buscar tienda o nota..." oninput="renderAll()" style="width:100%; margin-bottom:0.65rem; padding:0.4rem 0.65rem; font-size:0.85rem;" />
         <div class="tabs" id="city-tabs"></div>
         <div id="stores-list" style="max-height: 320px; overflow-y: auto;"></div>
@@ -582,6 +782,12 @@
             <li>Escanea tu <strong>pasaporte</strong> en el quiosco de aduanas (<em>e-kiosk</em>) o <em>Visit Japan Web</em>.</li>
             <li><strong>Luz verde:</strong> exportación confirmada. <strong>Luz roja:</strong> enseña los artículos sin abrir/usar.</li>
             <li>Recibe el reembolso (~10%) en tu tarjeta, app o efectivo.</li>
+          </ul>
+          <strong style="display:block; margin-top:0.85rem;">Checklist maleta de vuelta (coleccionismo)</strong>
+          <ul style="margin:0.4rem 0 0; padding-left:1.15rem; font-size:0.86rem; color:var(--muted); display:grid; gap:0.3rem;">
+            <li><strong>Baterías de litio siempre en equipaje de mano</strong> (GBA SP, DS, 3DS, Switch, powerbanks).</li>
+            <li>Lleva las compras <strong>Tax-Free accesibles</strong> antes de facturar por si toca inspección.</li>
+            <li>Protege cajas CIB con ropa o plástico de burbujas en el centro de la maleta.</li>
           </ul>
         </div>
       </div>
@@ -666,8 +872,51 @@
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-outline" onclick="closeBatchModal()">Cancelar</button>
-        <button type="button" class="btn-green" onclick="submitBatchModal()">Registrar lote</button>
+        <button type="button" id="batch-submit-btn" class="btn-green" onclick="submitBatchModal()">Registrar lote</button>
       </div>
+    </div>
+  </div>
+
+  <div id="jp-modal-backdrop" class="modal-backdrop" onclick="if (event.target === this) closeJpGuide()">
+    <div class="modal-box wide" role="dialog" aria-modal="true">
+      <h3>Guía Rápida de Tienda en Japón</h3>
+      <p>Toca una frase para verla en pantalla grande y enseñársela al dependiente.</p>
+      <div style="display:grid; gap:0.85rem;">
+        <div>
+          <strong style="font-size:0.88rem;">Frases para enseñar al dependiente:</strong>
+          <div id="jp-phrases-list" style="display:grid; gap:0.4rem; margin-top:0.4rem;"></div>
+        </div>
+        <div>
+          <strong style="font-size:0.88rem;">Copiar términos en japonés (1 toque):</strong>
+          <div id="jp-copy-chips" style="display:flex; flex-wrap:wrap; gap:0.4rem; margin-top:0.4rem;"></div>
+        </div>
+        <div>
+          <strong style="font-size:0.88rem;">Glosario de etiquetas de segunda mano:</strong>
+          <div class="eval-box" style="margin-top:0.4rem; font-size:0.83rem; display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:0.35rem 0.75rem;">
+            <div><strong>未開封</strong> — Precintado / Sin abrir</div>
+            <div><strong>完品</strong> — Completo (CIB)</div>
+            <div><strong>箱説あり</strong> — Con caja y manual</div>
+            <div><strong>箱なし / 本体のみ</strong> — Suelto / Sin caja</div>
+            <div><strong>美品</strong> — Muy buen estado</div>
+            <div><strong>動作確認済み</strong> — Probado y funciona</div>
+            <div><strong>ジャンク</strong> — Junk / Sin garantía</div>
+            <div><strong>税込</strong> — Impuestos incluidos</div>
+            <div><strong>免税</strong> — Tax-Free (≥ 5.500 ¥)</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-outline" onclick="closeJpGuide()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="jp-card-backdrop" class="modal-backdrop" style="z-index:1005;" onclick="closeJpCard()">
+    <div class="modal-box wide" style="text-align:center; padding:1.75rem 1.25rem;" onclick="event.stopPropagation()">
+      <div id="jp-card-es" class="muted" style="font-size:0.95rem; margin-bottom:0.75rem;"></div>
+      <div id="jp-card-ja" style="font-size:1.75rem; font-weight:700; line-height:1.45; color:#fff; margin-bottom:0.75rem;"></div>
+      <div id="jp-card-ro" class="muted" style="font-size:0.9rem; margin-bottom:1.25rem;"></div>
+      <button type="button" class="btn-outline" onclick="closeJpCard()">Volver</button>
     </div>
   </div>
 
@@ -676,9 +925,28 @@
     let selectedCity = "Todas";
 
     const fmtJpy = (n) => Number(n).toLocaleString("es-ES") + " ¥";
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+
+    async function apiFetch(url, options = {}) {
+      try {
+        const res = await fetch(url, options);
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || `Error del servidor (${res.status}).`, "error");
+          return null;
+        }
+        return res;
+      } catch {
+        showToast("Sin conexión con el servidor. Reintenta cuando tengas señal.", "error");
+        return null;
+      }
+    }
 
     async function loadDashboard() {
-      const res = await fetch("/api/dashboard");
+      const res = await apiFetch("/api/dashboard");
+      if (!res) return;
       appData = await res.json();
       renderAll();
     }
@@ -714,9 +982,9 @@
         const q = encodeURIComponent(item.name);
         return `<tr>
           <td>#${item.id}</td>
-          <td>${item.category}</td>
-          <td>${item.condition}</td>
-          <td><strong>${item.name}</strong></td>
+          <td>${esc(item.category)}</td>
+          <td>${esc(item.condition)}</td>
+          <td><strong>${esc(item.name)}</strong></td>
           <td>${fmtJpy(item.max_price_jpy)} <span class="muted">(~${eur} €)</span></td>
           <td>
             <a target="_blank" href="https://order.mandarake.co.jp/order/listPage/list?keyword=${q}">Mandarake</a> ·
@@ -736,7 +1004,7 @@
       bBody.innerHTML = purchased.length ? purchased.map(item => `
         <tr>
           <td>#${item.id}</td>
-          <td>[${item.category}] <strong>${item.name}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${item.store_name}</div>` : ""}</td>
+          <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
           <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
           <td style="white-space:nowrap;">
             <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
@@ -753,9 +1021,9 @@
         : `<span class="muted">No hay compras marcadas como Tax-Free todavía.</span>`;
       document.getElementById("tf-items-list").innerHTML = tf.items.length
         ? tf.items.map(it => `
-            <div style="padding:0.4rem 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+            <div class="tf-item-row">
               <div>
-                <strong>#${it.id} ${it.name}</strong> ${it.store_name ? `<span class="muted">@ ${it.store_name}</span>` : ""}
+                <strong>#${it.id} ${esc(it.name)}</strong> ${it.store_name ? `<span class="muted">@ ${esc(it.store_name)}</span>` : ""}
                 <div class="muted" style="font-size:0.8rem;">Pagado: ${fmtJpy(it.paid_price_jpy)} · Reembolso: ~${fmtJpy(it.refund_jpy)} (~${it.refund_eur.toFixed(2)} €)</div>
               </div>
               <button class="btn-sm btn-outline" onclick="toggleItemTaxFree(${it.id}, false)">Quitar TF</button>
@@ -778,6 +1046,16 @@
         itBanner.textContent = "Itinerario finalizado.";
       }
 
+      const fullItEl = document.getElementById("full-itinerary-list");
+      fullItEl.innerHTML = itinerary.map(st => {
+        const isCurr = st.start_date <= todayJst && todayJst <= st.end_date;
+        const dates = st.start_date === st.end_date ? st.start_date : `${st.start_date} → ${st.end_date}`;
+        return `<div style="padding-bottom:0.3rem; border-bottom:1px solid var(--border); ${isCurr ? 'color:var(--green);' : ''}">
+          <strong>${dates}</strong> · <strong>${st.label}</strong>
+          <div class="muted" style="font-size:0.8rem;">${st.notes || ""}</div>
+        </div>`;
+      }).join("");
+
       const cities = ["Todas", ...new Set(stores.map(s => s.city))];
       document.getElementById("city-tabs").innerHTML = cities.map(c =>
         `<button class="btn-sm ${c === selectedCity ? '' : 'btn-outline'}" onclick="selectCity('${c}')">${c}</button>`
@@ -796,20 +1074,20 @@
         const nameStyle = s.visited ? "text-decoration: line-through; opacity: 0.65;" : "";
         const btnClass = s.visited ? "btn-sm btn-outline" : "btn-sm btn-green";
         const btnText = s.visited ? "Desmarcar" : "Marcar visitada";
-        const userNoteHtml = s.user_note ? `<div style="font-size:0.82rem; color:var(--accent); margin-top:0.2rem;">Nota: ${s.user_note}</div>` : "";
+        const userNoteHtml = s.user_note ? `<div style="font-size:0.82rem; color:var(--accent); margin-top:0.2rem;">Nota: ${esc(s.user_note)}</div>` : "";
         const delNoteBtn = s.user_note
           ? `<button class="btn-sm btn-red" title="Borrar nota" data-store="${encodeURIComponent(s.name)}" onclick="deleteStoreNote(this)">✕ Nota</button>`
           : "";
         return `
-        <div style="padding:0.55rem 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem;">
-          <div style="${s.visited ? 'opacity:0.75;' : ''}">
+        <div class="store-row">
+          <div style="${s.visited ? 'opacity:0.75;' : ''} min-width:0;">
             ${visitedBadge}<strong style="color:${stColor}; font-size:0.78rem;">[${stTag}]</strong>
-            <strong style="${nameStyle}">${s.name}</strong> <span class="muted">(${s.city} · ${s.status_today || s.hours})</span>
+            <strong style="${nameStyle}">${esc(s.name)}</strong> <span class="muted">(${esc(s.city)} · ${esc(s.status_today || s.hours)})</span>
             — <a target="_blank" href="${mapsUrl}">Maps</a>
-            <div class="muted">${s.notes || ""}</div>
+            <div class="muted">${esc(s.notes || "")}</div>
             ${userNoteHtml}
           </div>
-          <div style="display:flex; gap:0.35rem; flex-wrap:wrap; justify-content:flex-end; flex-shrink:0;">
+          <div class="store-actions">
             <button class="btn-sm btn-outline" title="Registrar compra en esta tienda"
               data-store="${encodeURIComponent(s.name)}" onclick="openBatchModal(decodeURIComponent(this.dataset.store))">+ Compra</button>
             <button class="btn-sm btn-outline" title="Nota personal"
@@ -839,7 +1117,9 @@
 
     async function addWishlist(e) {
       e.preventDefault();
-      await fetch("/api/wishlist", {
+      const btn = e.target.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      const res = await apiFetch("/api/wishlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -850,8 +1130,11 @@
           notify_bot: true
         })
       });
+      if (btn) btn.disabled = false;
+      if (!res) return;
       document.getElementById("add-name").value = "";
       document.getElementById("add-max").value = "";
+      showToast("Añadido a wishlist.", "success");
       await loadDashboard();
     }
 
@@ -1185,7 +1468,9 @@
         return;
       }
 
-      const res = await fetch("/api/purchases/batch", {
+      const btn = document.getElementById("batch-submit-btn");
+      if (btn) btn.disabled = true;
+      const res = await apiFetch("/api/purchases/batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1197,10 +1482,8 @@
           notify_bot: true
         })
       });
-      if (!res.ok) {
-        showToast("Error registrando el lote de compras.", "error");
-        return;
-      }
+      if (btn) btn.disabled = false;
+      if (!res) return;
       const d = await res.json();
       closeBatchModal();
       showToast(`Lote de ${d.count} compras registrado.`, "success");
@@ -1336,6 +1619,14 @@
     }
 
     document.addEventListener("keydown", (e) => {
+      if (document.getElementById("jp-card-backdrop").classList.contains("open")) {
+        if (e.key === "Escape") closeJpCard();
+        return;
+      }
+      if (document.getElementById("jp-modal-backdrop").classList.contains("open")) {
+        if (e.key === "Escape") closeJpGuide();
+        return;
+      }
       if (document.getElementById("batch-modal-backdrop").classList.contains("open")) {
         if (e.key === "Escape") closeBatchModal();
         return;
@@ -1362,6 +1653,83 @@
       await loadDashboard();
     }
 
+    const JP_PHRASES = [
+      { es: "¿Puede abrir esta vitrina, por favor?", ja: "このショーケースを開けていただけますか？", ro: "Kono shōkēsu o akete itadakemasu ka?" },
+      { es: "¿Tienen más Bakugan / BakuTech?", ja: "爆丸・爆テクは他にもありますか？", ro: "Bakugan / Bakuteku wa hoka ni mo arimasu ka?" },
+      { es: "¿Puedo revisar el estado / contenido?", ja: "中身を確認してもいいですか？", ro: "Nakami o kakunin shite mo ii desu ka?" },
+      { es: "¿Aquí hacen Tax-Free?", ja: "免税はできますか？", ro: "Menzei wa dekimasu ka?" },
+      { es: "¿Aceptan tarjeta de crédito?", ja: "クレジットカードは使えますか？", ro: "Kurejitto kādo wa tsukaemasu ka?" },
+      { es: "¿Funciona bien o es Junk?", ja: "動作確認済みですか？ジャンク品ですか？", ro: "Dōsa kakunin-zumi desu ka? Janku-hin desu ka?" }
+    ];
+
+    const JP_TERMS = [
+      ["爆丸", "Bakugan"], ["爆テク", "BakuTech"], ["ヘリオス", "Helios"], ["ヘリオスMK2", "Helios MK2"],
+      ["ゲームボーイ", "Game Boy"], ["ファミコン", "Famicom"], ["スーパーファミコン", "SNES"],
+      ["ニンテンドーDS", "Nintendo DS"], ["任天堂", "Nintendo"], ["完品", "CIB"], ["ジャンク", "Junk"]
+    ];
+
+    function openJpGuide() {
+      document.getElementById("jp-phrases-list").innerHTML = JP_PHRASES.map((p, idx) => `
+        <button type="button" class="btn-outline" style="text-align:left; padding:0.55rem 0.75rem; display:flex; flex-direction:column; gap:0.15rem;" onclick="openJpCard(${idx})">
+          <span style="color:var(--text); font-weight:600; font-size:0.88rem;">${p.es}</span>
+          <span style="color:var(--accent); font-size:0.84rem;">${p.ja}</span>
+        </button>
+      `).join("");
+      document.getElementById("jp-copy-chips").innerHTML = JP_TERMS.map(([jp, label]) => `
+        <button type="button" class="btn-sm btn-outline" onclick="copyJpTerm('${jp}', '${label}')">${jp} <span class="muted">(${label})</span></button>
+      `).join("");
+      document.getElementById("jp-modal-backdrop").classList.add("open");
+    }
+
+    function closeJpGuide() {
+      document.getElementById("jp-modal-backdrop").classList.remove("open");
+    }
+
+    function openJpCard(idx) {
+      const p = JP_PHRASES[idx];
+      if (!p) return;
+      document.getElementById("jp-card-es").textContent = p.es;
+      document.getElementById("jp-card-ja").textContent = p.ja;
+      document.getElementById("jp-card-ro").textContent = p.ro;
+      document.getElementById("jp-card-backdrop").classList.add("open");
+    }
+
+    function closeJpCard() {
+      document.getElementById("jp-card-backdrop").classList.remove("open");
+    }
+
+    async function copyJpTerm(term, label) {
+      let copied = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(term);
+          copied = true;
+        } catch {}
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = term;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          copied = document.execCommand("copy");
+          ta.remove();
+        } catch {}
+      }
+      showToast(copied ? `Copiado: ${term} (${label})` : `Término: ${term} (${label})`, copied ? "success" : "info");
+    }
+
+    function updateDualClock() {
+      const now = new Date();
+      const fmt = (tz) => new Intl.DateTimeFormat("es-ES", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
+      document.getElementById("clock-badge").textContent = `JP ${fmt("Asia/Tokyo")} · ES ${fmt("Europe/Madrid")}`;
+    }
+
+    updateDualClock();
+    setInterval(updateDualClock, 30000);
     loadDashboard();
   </script>
 </body>

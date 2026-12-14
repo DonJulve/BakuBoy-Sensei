@@ -593,8 +593,14 @@ async def api_export_excel():
     # Hoja 1: Comprados
     ws_bought = wb.active
     ws_bought.title = "Compras"
-    ws_bought.append(["ID", "Categoría", "Estado", "Artículo", "Tienda", "Máx (¥)", "Pagado (¥)", "Pagado (€)", "Fecha Compra"])
+    ws_bought.append([
+        "ID", "Categoría", "Estado", "Artículo", "Tienda",
+        "Máx (¥)", "Pagado (¥)", "Pagado (€)", "Tax-Free", "Reembolso Est. (€)", "Fecha Compra",
+    ])
     for r in purchased:
+        paid_jpy = int(r["paid_price_jpy"] or 0)
+        is_tf = bool(r["tax_free"])
+        refund_eur = round((paid_jpy - round(paid_jpy / 1.10)) * rate, 2) if is_tf else 0.0
         ws_bought.append([
             r["id"],
             r["category"],
@@ -602,8 +608,10 @@ async def api_export_excel():
             r["name"],
             r["store_name"] or "",
             r["max_price_jpy"],
-            r["paid_price_jpy"],
+            paid_jpy,
             round(float(r["paid_price_eur"] or 0.0), 2),
+            "Sí" if is_tf else "No",
+            refund_eur,
             r["purchased_at"] or "",
         ])
     style_header(ws_bought)

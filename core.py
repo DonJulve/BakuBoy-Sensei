@@ -217,6 +217,14 @@ def format_jpy(amount: int) -> str:
     return f"{amount:,}".replace(",", ".") + " ¥"
 
 
+def md_escape(text: Any) -> str:
+    """Escapa caracteres especiales de Telegram Markdown v1 en texto libre."""
+    s = str(text or "")
+    for ch in ("_", "*", "`", "["):
+        s = s.replace(ch, f"\\{ch}")
+    return s
+
+
 def market_search_urls(query: str) -> dict[str, str]:
     """Genera enlaces directos de búsqueda en tiendas y portales de coleccionismo japoneses."""
     q = quote_plus(query.strip())
@@ -680,9 +688,9 @@ def build_tax_free_message(rate: float) -> str:
             f"• *Reembolso estimado:* *{format_jpy(tf['total_refund_jpy'])}* (~*{tf['total_refund_eur']:.2f} €*)\n"
         )
         for it in tf["items"]:
-            store_tag = f" @ _{it['store_name']}_" if it["store_name"] else ""
+            store_tag = f" @ _{md_escape(it['store_name'])}_" if it["store_name"] else ""
             lines.append(
-                f"• `#{it['id']}` *{it['name']}*{store_tag} — "
+                f"• `#{it['id']}` *{md_escape(it['name'])}*{store_tag} — "
                 f"{format_jpy(it['paid_price_jpy'])} (reembolso ~{format_jpy(it['refund_jpy'])})"
             )
 
@@ -724,9 +732,9 @@ def build_balance_summary(target_date: date) -> str:
         day_eur = sum(float(r["paid_price_eur"] or 0.0) for r in today_items)
         lines.append(f"\n*Compras del día ({len(today_items)}):*")
         for r in today_items:
-            store_tag = f" @ _{r['store_name']}_" if r["store_name"] else ""
+            store_tag = f" @ _{md_escape(r['store_name'])}_" if r["store_name"] else ""
             lines.append(
-                f"• `#{r['id']}` [{r['category']}] {r['name']}{store_tag} — "
+                f"• `#{r['id']}` [{md_escape(r['category'])}] {md_escape(r['name'])}{store_tag} — "
                 f"{format_jpy(int(r['paid_price_jpy'] or 0))} ({float(r['paid_price_eur'] or 0.0):.2f} €)"
             )
         lines.append(f"*Total del día:* {format_jpy(day_jpy)} ({day_eur:.2f} €)")
@@ -766,6 +774,15 @@ async def notify_telegram(text: str) -> bool:
                     "disable_web_page_preview": True,
                 },
             )
+            if resp.status_code == 400:
+                resp = await client.post(
+                    url,
+                    json={
+                        "chat_id": ALLOWED_USER_ID,
+                        "text": text,
+                        "disable_web_page_preview": True,
+                    },
+                )
             return resp.status_code == 200
     except Exception as exc:
         logger.warning("No se pudo enviar notificación Telegram desde web: %s", exc)

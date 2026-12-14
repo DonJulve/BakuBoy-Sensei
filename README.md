@@ -37,9 +37,9 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
 
 5. **Dashboard Web (`bakuboy-sensei-web`)**
    - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras (con **registro de compra / lote en tienda**, **deshacer compra**, borrar individual y **vaciar compras**).
-   - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y banner de itinerario.
-   - Botones en cabecera para enviar el itinerario o el balance de compras al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
-   - Modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
+   - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida, **checklist de maleta de vuelta** y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **atajos de Google Maps "Cerca en Maps"** (Hard Off, Book Off, Suruga-ya, Mandarake), **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y **itinerario completo desplegable**.
+   - **Reloj dual `JP / ES`** en la cabecera, **modal "Guía JP / Frases"** (tarjetas en pantalla grande para enseñar al dependiente, chips de copia en 1 toque en japonés y glosario de etiquetas), botones para enviar itinerario/balance al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
+   - Diseño **totalmente responsive para móvil**, modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
 
 ---
 
@@ -89,6 +89,7 @@ BakuBoy-Sensei/
 | `/comparar [nombre]` | Enlaces de comparativa (incluye JPFans; por defecto `Helios MK 2`). | `/comparar Helios MK 2` |
 | `/recordatorio <tiempo> <texto>` | Alerta puntual en hora JST (`30m`, `2h`, `14:30`). | `/recordatorio 30m Revisar vitrina` |
 | `/japones` | Glosario de etiquetas japonesas en tienda. | `/japones` |
+| `/frases` | Frases útiles en japonés para enseñar al dependiente. | `/frases` |
 | `/backup` | Envía una copia de `hunter.db` por Telegram. | `/backup` |
 | **Enviar Ubicación** | Las 3 tiendas más cercanas con Google Maps. | *(Clip -> Ubicación)* |
 

@@ -59,6 +59,7 @@ from core import (
     init_db,
     load_json_file,
     market_search_urls,
+    md_escape,
     parse_yen_amount,
     set_budget_eur,
     toggle_store_visited,
@@ -124,7 +125,7 @@ async def mark_item_purchased(item_id: int, paid_jpy: int) -> tuple[bool, str]:
     warning = check_budget_warning(budget)
     msg = (
         f"*Compra registrada*\n"
-        f"• Artículo: `#{item['id']}` [{item['category']} | {item['condition']}] *{item['name']}*\n"
+        f"• Artículo: `#{item['id']}` [{md_escape(item['category'])} | {md_escape(item['condition'])}] *{md_escape(item['name'])}*\n"
         f"• Pagado: *{format_jpy(paid_jpy)}* (~*{paid_eur:.2f} €*)\n\n"
         f"*Presupuesto:*\n"
         f"• Gasto acumulado: {format_jpy(budget['total_jpy'])} (*{budget['total_eur']:.2f} €*)\n"
@@ -179,8 +180,8 @@ async def build_price_reply_and_keyboard(
         max_eur = max_jpy * data["rate"]
         status_tag = " _(ya comprado)_" if item["purchased"] else ""
         lines.append(
-            f"\n*Objetivo:* `#{item['id']}` [{item['category']} | {item['condition']}] "
-            f"*{item['name']}*{status_tag}\n"
+            f"\n*Objetivo:* `#{item['id']}` [{md_escape(item['category'])} | {md_escape(item['condition'])}] "
+            f"*{md_escape(item['name'])}*{status_tag}\n"
             f"*Máximo fijado:* {format_jpy(max_jpy)} (~{max_eur:.2f} €)\n"
             f"*Veredicto:* {data['verdict_label']}"
         )
@@ -321,6 +322,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/comparar <nombre>` — Enlaces de comparativa en JPFans, Mandarake, Suruga-ya, Mercari y Yahoo.\n"
         "• `/recordatorio <30m|2h|HH:MM> <texto>` — Programa una alerta puntual en hora JST.\n"
         "• `/japones` — Glosario rápido para etiquetas de tiendas japonesas.\n"
+        "• `/frases` — Frases en japonés para enseñar al dependiente en tienda.\n"
         "• `/backup` — Descarga copia de seguridad de tu base de datos.\n"
         "• *Enviar ubicación* — Las 3 tiendas más cercanas con enlace a Maps."
     )
@@ -723,7 +725,7 @@ async def cmd_direct_purchase(update: Update, context: ContextTypes.DEFAULT_TYPE
     warning = check_budget_warning(budget)
     msg = (
         f"*Compra directa registrada*\n"
-        f"• Artículo: `#{item_id}` [{category} | {condition}] *{name}*\n"
+        f"• Artículo: `#{item_id}` [{md_escape(category)} | {md_escape(condition)}] *{md_escape(name)}*\n"
         f"• Pagado: *{format_jpy(paid_jpy)}* (~*{paid_eur:.2f} €*)\n"
         f"• *Restante:* *{budget['remaining_eur']:.2f} €*"
     )
@@ -818,7 +820,7 @@ async def cmd_bought_history(update: Update, context: ContextTypes.DEFAULT_TYPE)
         paid_jpy = int(row["paid_price_jpy"] or 0)
         paid_eur = float(row["paid_price_eur"] or 0.0)
         lines.append(
-            f"• `#{row['id']}` *[{row['category']}]* {row['name']} — "
+            f"• `#{row['id']}` *[{md_escape(row['category'])}]* {md_escape(row['name'])} — "
             f"*{format_jpy(paid_jpy)}* ({paid_eur:.2f} €)"
         )
 
@@ -1012,6 +1014,31 @@ async def cmd_japanese_glossary(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 @restricted
+async def cmd_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /frases: frases prácticas en japonés para enseñar en tienda."""
+    text = (
+        "*Frases útiles en tiendas (enseña la pantalla):*\n\n"
+        "• *¿Puede abrir esta vitrina, por favor?*\n"
+        "  `このショーケースを開けていただけますか？`\n"
+        "  _(Kono shōkēsu o akete itadakemasu ka?)_\n\n"
+        "• *¿Tienen más Bakugan / BakuTech?*\n"
+        "  `爆丸・爆テクは他にもありますか？`\n"
+        "  _(Bakugan / Bakuteku wa hoka ni mo arimasu ka?)_\n\n"
+        "• *¿Puedo revisar el estado / contenido?*\n"
+        "  `中身を確認してもいいですか？`\n"
+        "  _(Nakami o kakunin shite mo ii desu ka?)_\n\n"
+        "• *¿Aquí hacen Tax-Free?*\n"
+        "  `免税はできますか？`\n"
+        "  _(Menzei wa dekimasu ka?)_\n\n"
+        "• *¿Aceptan tarjeta de crédito?*\n"
+        "  `クレジットカードは使えますか？`\n"
+        "  _(Kurejitto kādo wa tsukaemasu ka?)_\n\n"
+        "*Términos rápidos para buscar:* `爆丸` (Bakugan) · `爆テク` (BakuTech) · `ヘリオス` (Helios)"
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
 async def cmd_compare(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handler de /comparar [nombre]: enlaces rápidos de comparativa incluyendo JPFans."""
     query_name = " ".join(context.args).strip() if context.args else "Helios MK 2"
@@ -1182,6 +1209,7 @@ async def post_init(application: Application) -> None:
         BotCommand("comparar", "Enlaces de comparativa en tiendas"),
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
+        BotCommand("frases", "Frases en japonés para tiendas"),
         BotCommand("backup", "Descarga copia de seguridad de la BD"),
         BotCommand("help", "Muestra la ayuda del bot"),
     ]
@@ -1285,6 +1313,7 @@ def main() -> None:
     app.add_handler(CommandHandler("comparar", cmd_compare))
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
+    app.add_handler(CommandHandler("frases", cmd_phrases))
     app.add_handler(CommandHandler("backup", cmd_backup))
     app.add_handler(CallbackQueryHandler(handle_inline_callback))
     app.add_handler(MessageHandler(filters.LOCATION, handle_location))
