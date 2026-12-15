@@ -150,18 +150,19 @@ Para activar el **reconocimiento por foto y el traductor IA**, configura al meno
   ```
   *(Si ejecutas Ollama en otro PC de tu red en lugar de en la Raspberry Pi, pon `OLLAMA_URL=http://<IP-DEL-PC>:11434`).*
 
-### 4. Construir y levantar los servicios
-Despliegue estándar (Bot + Web, usando Gemini o un Ollama externo):
+### 4. Construir y levantar los servicios (script automático)
+Puedes usar el script incluido `deploy.sh`, que comprueba `.env`, actualiza desde Git, levanta los contenedores y (si configuraste `OLLAMA_URL=http://ollama:11434` o pasas `--local-ai`) descarga automáticamente los modelos de Ollama:
+
 ```bash
-docker compose up -d --build
+chmod +x deploy.sh
+./deploy.sh
 ```
 
-Despliegue incluyendo **Ollama local en Docker** en la propia Raspberry Pi:
-```bash
-docker compose --profile local-ai up -d --build
-docker exec -it bakuboy-ollama ollama pull qwen2.5vl:3b
-docker exec -it bakuboy-ollama ollama pull qwen2.5:3b
-```
+Opciones útiles del script:
+- `./deploy.sh --local-ai`: fuerza el despliegue con Ollama local en Docker.
+- `./deploy.sh --no-pull`: despliega sin hacer `git pull`.
+
+*(También puedes levantarlo manualmente con `docker compose up -d --build` o `docker compose --profile local-ai up -d --build`).*
 
 ### 5. Verificar funcionamiento
 ```bash
