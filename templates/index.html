@@ -684,12 +684,17 @@
           <div id="tf-cart-res" class="muted" style="font-size:0.83rem;">Suma varios artículos en tienda para comprobar el mínimo de 5.500 ¥ (reembolso aeropuerto).</div>
         </div>
         <div style="border-top:1px solid var(--border); margin-top:0.85rem; padding-top:0.75rem;">
-          <strong style="font-size:0.9rem; display:block; margin-bottom:0.45rem;">Identificar producto por foto (1 a 4 ángulos)</strong>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.45rem; flex-wrap:wrap;">
+            <strong style="font-size:0.9rem;">Identificar producto por foto <span id="photo-queue-count" class="muted">(0/4)</span></strong>
+            <button type="button" id="photo-clear-btn" class="btn-sm btn-outline" style="display:none;" onclick="clearSelectedPhotos()">Limpiar fotos</button>
+          </div>
+          <input id="photo-eval-file" type="file" accept="image/*" multiple style="display:none;" onchange="handlePhotoSelection(this)" />
           <form class="inline-form" style="margin-bottom:0.45rem;" onsubmit="identifyPhoto(event)">
-            <input id="photo-eval-file" type="file" accept="image/*" multiple required style="padding:0.35rem; font-size:0.82rem;" />
+            <button type="button" id="photo-add-btn" class="btn-outline" onclick="document.getElementById('photo-eval-file').click()">+ Añadir foto</button>
             <input id="photo-eval-hint" placeholder="Precio ¥ o pista (opc.)" />
             <button type="submit" id="photo-eval-btn">Identificar</button>
           </form>
+          <div id="photo-queue-strip" style="display:none; gap:0.45rem; overflow-x:auto; margin-bottom:0.5rem; padding-bottom:0.2rem;"></div>
           <div id="photo-eval-result" class="eval-box muted" style="display:none;"></div>
         </div>
       </section>
@@ -2241,9 +2246,70 @@
       }
     }
 
+    const MAX_PHOTOS = 4;
+    let _selectedPhotoFiles = []; // [{ file, url }]
     let _lastPhotoFiles = [];
     let _lastPhotoData = null;
     let _photoBusy = false;
+
+    function handlePhotoSelection(input) {
+      const incoming = Array.from(input.files || []);
+      input.value = "";
+      if (!incoming.length) return;
+
+      const remaining = MAX_PHOTOS - _selectedPhotoFiles.length;
+      if (remaining <= 0) {
+        showToast(`Límite de ${MAX_PHOTOS} fotos alcanzado. Quita alguna antes de añadir otra.`, "error");
+        return;
+      }
+
+      const toAdd = incoming.slice(0, remaining);
+      for (const f of toAdd) {
+        _selectedPhotoFiles.push({ file: f, url: URL.createObjectURL(f) });
+      }
+      if (incoming.length > remaining) {
+        showToast(`Máximo ${MAX_PHOTOS} fotos: se añadieron solo ${toAdd.length}.`, "info");
+      }
+      renderPhotoQueue();
+    }
+
+    function removeSelectedPhoto(idx) {
+      const removed = _selectedPhotoFiles.splice(idx, 1)[0];
+      if (removed?.url) URL.revokeObjectURL(removed.url);
+      renderPhotoQueue();
+    }
+
+    function clearSelectedPhotos() {
+      _selectedPhotoFiles.forEach(p => { if (p.url) URL.revokeObjectURL(p.url); });
+      _selectedPhotoFiles = [];
+      renderPhotoQueue();
+    }
+
+    function renderPhotoQueue() {
+      const countEl = document.getElementById("photo-queue-count");
+      const clearBtn = document.getElementById("photo-clear-btn");
+      const addBtn = document.getElementById("photo-add-btn");
+      const strip = document.getElementById("photo-queue-strip");
+      const n = _selectedPhotoFiles.length;
+
+      if (countEl) countEl.textContent = `(${n}/${MAX_PHOTOS})`;
+      if (clearBtn) clearBtn.style.display = n > 0 ? "inline-block" : "none";
+      if (addBtn) addBtn.disabled = n >= MAX_PHOTOS;
+
+      if (!n) {
+        strip.style.display = "none";
+        strip.innerHTML = "";
+        return;
+      }
+      strip.style.display = "flex";
+      strip.innerHTML = _selectedPhotoFiles.map((p, idx) => `
+        <div style="position:relative; flex:0 0 68px;">
+          <img src="${p.url}" alt="Foto ${idx + 1}" style="width:68px; height:68px; object-fit:cover; border-radius:8px; border:1px solid var(--border); display:block;" />
+          <button type="button" onclick="removeSelectedPhoto(${idx})" title="Quitar foto"
+            style="position:absolute; top:-5px; right:-5px; width:20px; height:20px; padding:0; border-radius:999px; background:var(--red); color:#fff; font-size:0.72rem; line-height:20px; text-align:center;">x</button>
+        </div>
+      `).join("");
+    }
 
     function resizeImageFile(file, maxDim = 768, quality = 0.82) {
       return new Promise((resolve) => {
@@ -2279,11 +2345,13 @@
     async function identifyPhoto(e, overrideHint = null) {
       if (e) e.preventDefault();
       if (_photoBusy) return;
-      const fileInput = document.getElementById("photo-eval-file");
-      const picked = fileInput && fileInput.files && fileInput.files.length
-        ? Array.from(fileInput.files).slice(0, 4)
+      const picked = _selectedPhotoFiles.length
+        ? _selectedPhotoFiles.map(p => p.file)
         : _lastPhotoFiles;
-      if (!picked.length) return;
+      if (!picked.length) {
+        showToast("Añade al menos 1 foto primero.", "error");
+        return;
+      }
       _lastPhotoFiles = picked;
       _photoBusy = true;
 
