@@ -2241,21 +2241,27 @@
       }
     }
 
-    async function identifyPhoto(e) {
-      e.preventDefault();
+    let _lastPhotoFile = null;
+    let _lastPhotoData = null;
+
+    async function identifyPhoto(e, overrideHint = null) {
+      if (e) e.preventDefault();
       const fileInput = document.getElementById("photo-eval-file");
-      const file = fileInput.files[0];
+      const file = (fileInput && fileInput.files[0]) || _lastPhotoFile;
       if (!file) return;
+      _lastPhotoFile = file;
 
       const btn = document.getElementById("photo-eval-btn");
       const box = document.getElementById("photo-eval-result");
-      btn.disabled = true;
+      const localPreviewUrl = URL.createObjectURL(file);
+      if (btn) btn.disabled = true;
       box.style.display = "block";
-      box.innerHTML = `<span class="muted">Analizando foto con Gemini Vision...</span>`;
+      box.innerHTML = `<span class="muted">Analizando foto...</span>`;
 
       const formData = new FormData();
       formData.append("file", file);
-      formData.append("hint", document.getElementById("photo-eval-hint").value || "");
+      const hintVal = overrideHint !== null ? overrideHint : (document.getElementById("photo-eval-hint").value || "");
+      formData.append("hint", hintVal);
 
       try {
         const res = await fetch("/api/identify-photo", { method: "POST", body: formData });
@@ -2264,6 +2270,7 @@
           box.innerHTML = `<span style="color:var(--red);">${esc(d.detail || "Error al identificar la foto.")}</span>`;
           return;
         }
+        _lastPhotoData = d;
 
         let priceHtml = "";
         if (d.evaluation) {
@@ -2324,11 +2331,29 @@
         }
 
         const urls = d.market_urls || {};
+        const refUrls = d.reference_urls || [];
+        const refHtml = refUrls.length
+          ? `<div class="muted" style="margin-top:0.35rem;">Verificar visualmente: ${refUrls.map(r => `<a target="_blank" href="${esc(r.url)}">${esc(r.label)}</a>`).join(" · ")}</div>`
+          : "";
+        const wikiPreviews = d.wiki_previews || [];
+        const compareGalleryHtml = `
+          <div style="display:flex; gap:0.55rem; overflow-x:auto; margin-top:0.55rem; padding-bottom:0.25rem;">
+            <div style="flex:0 0 96px; text-align:center;">
+              <img src="${localPreviewUrl}" alt="Tu foto" style="width:96px; height:96px; object-fit:cover; border-radius:8px; border:1px solid var(--accent);" />
+              <div class="muted" style="font-size:0.72rem; margin-top:0.2rem;">Tu foto</div>
+            </div>
+            ${wikiPreviews.map(wp => `
+              <a target="_blank" href="${esc(wp.page_url)}" style="flex:0 0 96px; text-align:center; text-decoration:none;">
+                <img src="${esc(wp.image_url)}" alt="${esc(wp.title)}" style="width:96px; height:96px; object-fit:contain; background:#020617; border-radius:8px; border:1px solid var(--border);" />
+                <div class="muted" style="font-size:0.72rem; margin-top:0.2rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(wp.title)}</div>
+              </a>
+            `).join("")}
+          </div>`;
         const confColor = d.confidence === "alta" ? "var(--green)" : d.confidence === "baja" ? "var(--red)" : "var(--yellow)";
         const altsHtml = (d.alternatives && d.alternatives.length)
           ? `<div class="muted" style="margin-top:0.35rem;">Posibles alternativas: ${d.alternatives.map(a => {
               const qa = encodeURIComponent(a);
-              return `<a target="_blank" href="https://www.jpfans.com/search?keyword=${qa}">${esc(a)}</a>`;
+              return `<a target="_blank" href="https://www.google.com/search?tbm=isch&q=${qa}">${esc(a)}</a>`;
             }).join(" · ")}</div>`
           : "";
         box.innerHTML = `
@@ -2339,6 +2364,8 @@
             ${d.model_used ? `<span class="muted" style="font-size:0.74rem;">(${esc(d.model_used)})</span>` : ""}
           </div>
           ${d.details ? `<div class="muted" style="margin-top:0.2rem;">${esc(d.details)}</div>` : ""}
+          ${compareGalleryHtml}
+          ${refHtml}
           ${estMarketHtml}
           ${altsHtml}
           ${priceHtml}
@@ -2351,6 +2378,14 @@
             <a target="_blank" href="${urls.mercari}">Mercari</a>
           </div>
           ${actionBtns ? `<div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">${actionBtns}</div>` : ""}
+          <div style="margin-top:0.65rem; padding-top:0.55rem; border-top:1px solid var(--border); display:grid; gap:0.4rem;">
+            <div class="muted" style="font-size:0.78rem;">¿No es este producto? Añade una pista para reintentar o corrige el nombre (tras verlo en Google Lens):</div>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <input id="photo-fix-input" placeholder="Ej. Aquos dragon azul, o nombre exacto..." style="flex:1; min-width:160px; padding:0.35rem 0.55rem; font-size:0.82rem;" />
+              <button type="button" class="btn-sm btn-outline" onclick="retryPhotoWithHint()">Reintentar IA</button>
+              <button type="button" class="btn-sm btn-green" onclick="applyManualNameFromPhoto()">Usar este nombre</button>
+            </div>
+          </div>
         `;
       } catch (err) {
         box.innerHTML = `<span style="color:var(--red);">Error de conexión al analizar la imagen.</span>`;
@@ -2387,6 +2422,34 @@
         showToast("Añadido a la wishlist desde foto", "success");
         await loadDashboard();
       }
+    }
+
+    function retryPhotoWithHint() {
+      const extra = (document.getElementById("photo-fix-input")?.value || "").trim();
+      const wrong = _lastPhotoData?.name || "";
+      const baseHint = (document.getElementById("photo-eval-hint")?.value || "").trim();
+      const combined = [
+        wrong ? `NO es "${wrong}", descarta ese nombre y busca otro producto real.` : "",
+        extra ? `Pista del usuario: ${extra}` : "",
+        baseHint,
+      ].filter(Boolean).join(" ");
+      identifyPhoto(null, combined);
+    }
+
+    function applyManualNameFromPhoto() {
+      const manual = (document.getElementById("photo-fix-input")?.value || "").trim();
+      if (!manual) {
+        showToast("Escribe el nombre correcto del producto.", "error");
+        return;
+      }
+      document.getElementById("eval-name").value = manual;
+      if (_lastPhotoData?.price_jpy) {
+        document.getElementById("eval-price").value = _lastPhotoData.price_jpy;
+        document.getElementById("eval-name").closest("form").requestSubmit();
+      } else {
+        document.getElementById("eval-price").focus();
+      }
+      showToast(`Nombre "${manual}" pasado al Evaluador Rápido.`, "info");
     }
   </script>
 </body>

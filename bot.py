@@ -49,6 +49,7 @@ from core import (
     build_tax_free_message,
     check_budget_warning,
     evaluate_price_data,
+    fetch_wiki_thumbnails,
     format_distance,
     format_jpy,
     fuzzy_find_friend_request,
@@ -67,6 +68,7 @@ from core import (
     market_search_urls,
     md_escape,
     parse_yen_amount,
+    reference_wiki_urls,
     set_budget_eur,
     toggle_store_visited,
     translate_es_ja,
@@ -1558,8 +1560,16 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             ])
 
     urls = market_search_urls(prod_name)
+    wiki_previews = await fetch_wiki_thumbnails([prod_name], prod_cat)
+    if wiki_previews:
+        wp = wiki_previews[0]
+        lines.append(f"\n*Ficha Wiki verificada:* [{md_escape(wp['title'])}]({wp['page_url']})")
+    ref_links = " · ".join(
+        f"[{r['label']}]({r['url']})" for r in reference_wiki_urls(prod_name, prod_cat)
+    )
+    lines.append(f"*Verificar foto:* {ref_links}")
     lines.append(
-        f"\n*Comparar mercado JP:* "
+        f"*Comparar mercado JP:* "
         f"[JPFans]({urls['jpfans']}) · [Mandarake]({urls['mandarake']}) · "
         f"[Suruga-ya]({urls['surugaya']}) · [Mercari]({urls['mercari']})"
     )

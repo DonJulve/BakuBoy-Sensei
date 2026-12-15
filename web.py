@@ -36,6 +36,7 @@ from core import (
     build_tax_free_summary,
     check_budget_warning,
     evaluate_price_data,
+    fetch_wiki_thumbnails,
     format_jpy,
     fuzzy_find_friend_request,
     fuzzy_find_wishlist_item,
@@ -52,6 +53,7 @@ from core import (
     market_search_urls,
     notify_telegram,
     parse_yen_amount,
+    reference_wiki_urls,
     set_budget_eur,
     set_store_note,
     set_store_visited,
@@ -524,6 +526,8 @@ async def api_identify_photo(
             "note": est_note,
         }
 
+    wiki_previews = await fetch_wiki_thumbnails([prod_name] + alternatives, prod_cat)
+
     return {
         "name": prod_name,
         "alternatives": alternatives,
@@ -539,6 +543,8 @@ async def api_identify_photo(
         "wishlist_match": wishlist_match,
         "friend_match": friend_match,
         "market_urls": market_search_urls(prod_name),
+        "reference_urls": reference_wiki_urls(prod_name, prod_cat),
+        "wiki_previews": wiki_previews,
     }
 
 

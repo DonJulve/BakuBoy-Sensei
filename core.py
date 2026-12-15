@@ -291,6 +291,101 @@ def market_search_urls(query: str) -> dict[str, str]:
     }
 
 
+def reference_wiki_urls(query: str, category: str = "") -> list[dict[str, str]]:
+    """Genera enlaces directos a wikis y Google Imágenes para verificar visualmente el producto."""
+    q = quote_plus(query.strip())
+    cat = (category or "").strip().lower()
+    links = [
+        {"label": "Google Imágenes", "url": f"https://www.google.com/search?tbm=isch&q={q}"},
+        {"label": "Google Lens", "url": "https://lens.google.com/"},
+    ]
+    if "baku" in cat or "bakugan" in query.lower() or "bakutech" in query.lower():
+        links.append({"label": "Bakugan Wiki", "url": f"https://bakugan.wiki/wiki/Special:Search?search={q}"})
+        links.append({"label": "Bakugan Fandom", "url": f"https://bakugan.fandom.com/wiki/Special:Search?query={q}"})
+    elif "nintendo" in cat:
+        links.append({"label": "PriceCharting", "url": f"https://www.pricecharting.com/search-products?q={q}&type=prices"})
+        links.append({"label": "Nintendo Wiki", "url": f"https://nintendo.fandom.com/wiki/Special:Search?query={q}"})
+    else:
+        links.append({"label": "Wikipedia", "url": f"https://en.wikipedia.org/w/index.php?search={q}"})
+    return links
+
+
+async def fetch_wiki_thumbnails(names: list[str], category: str = "") -> list[dict[str, str]]:
+    """
+    Consulta la API pública de MediaWiki (bakugan.wiki / fandom / wikipedia)
+    para obtener fotos reales de referencia de los candidatos identificados.
+    """
+    cat = (category or "").strip().lower()
+    joined_lower = " ".join(names).lower()
+    if "baku" in cat:
+        endpoints = [
+            ("https://bakugan.wiki/api.php", "https://bakugan.wiki/wiki/"),
+            ("https://bakugan.fandom.com/api.php", "https://bakugan.fandom.com/wiki/"),
+        ]
+    elif "nintendo" in cat:
+        endpoints = []
+        if "pokemon" in joined_lower or "pokémon" in joined_lower:
+            endpoints.append(("https://bulbapedia.bulbagarden.net/w/api.php", "https://bulbapedia.bulbagarden.net/wiki/"))
+        endpoints.extend([
+            ("https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
+            ("https://nintendo.fandom.com/api.php", "https://nintendo.fandom.com/wiki/"),
+            ("https://es.wikipedia.org/w/api.php", "https://es.wikipedia.org/wiki/"),
+        ])
+    else:
+        endpoints = [
+            ("https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
+            ("https://es.wikipedia.org/w/api.php", "https://es.wikipedia.org/wiki/"),
+        ]
+
+    # Limpiar atributos de Bakugan para mejorar búsqueda en la wiki (ej. "Aquos Viper Helios" -> "Viper Helios")
+    attr_re = re.compile(r"^(pyrus|aquos|subterra|haos|darkus|ventus|aurelus)\s+", re.IGNORECASE)
+    results: list[dict[str, str]] = []
+    seen_titles: set[str] = set()
+
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        for raw_name in names[:4]:
+            clean_q = attr_re.sub("", raw_name.strip()).strip() or raw_name.strip()
+            found = None
+            for api_url, base_page in endpoints:
+                try:
+                    resp = await client.get(
+                        api_url,
+                        params={
+                            "action": "query",
+                            "generator": "search",
+                            "gsrsearch": clean_q,
+                            "gsrlimit": 2,
+                            "prop": "pageimages",
+                            "piprop": "thumbnail",
+                            "pithumbsize": 240,
+                            "format": "json",
+                        },
+                    )
+                    if resp.status_code != 200:
+                        continue
+                    pages = (resp.json().get("query") or {}).get("pages") or {}
+                    for page in pages.values():
+                        thumb = (page.get("thumbnail") or {}).get("source")
+                        title = str(page.get("title") or "").strip()
+                        if thumb and title and title.lower() not in seen_titles:
+                            seen_titles.add(title.lower())
+                            found = {
+                                "query": raw_name,
+                                "title": title,
+                                "image_url": thumb,
+                                "page_url": base_page + quote_plus(title.replace(" ", "_")),
+                            }
+                            break
+                except Exception:
+                    continue
+                if found:
+                    break
+            if found:
+                results.append(found)
+
+    return results
+
+
 def fuzzy_find_wishlist_item(
     query: str, include_purchased: bool = False
 ) -> Optional[sqlite3.Row]:
