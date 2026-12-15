@@ -900,6 +900,10 @@
           <div id="batch-wishlist-list" style="max-height:170px; overflow-y:auto; margin-top:0.35rem; display:grid; gap:0.35rem;"></div>
         </div>
         <div>
+          <strong style="font-size:0.88rem;">De Encargos de Amigos pendientes:</strong>
+          <div id="batch-friends-list" style="max-height:140px; overflow-y:auto; margin-top:0.35rem; display:grid; gap:0.35rem;"></div>
+        </div>
+        <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
             <strong style="font-size:0.88rem;">Fuera de Wishlist (compras extra):</strong>
             <button type="button" class="btn-sm btn-outline" onclick="addBatchExtraRow()">+ Añadir extra</button>
@@ -1061,11 +1065,33 @@
       const groupedByReceipt = new Map();
       const ungroupedPurchased = [];
       purchased.forEach(item => {
+        const entry = { ...item, _isFriend: false };
         if (item.receipt_id && receiptsMap.has(item.receipt_id)) {
           if (!groupedByReceipt.has(item.receipt_id)) groupedByReceipt.set(item.receipt_id, []);
-          groupedByReceipt.get(item.receipt_id).push(item);
+          groupedByReceipt.get(item.receipt_id).push(entry);
         } else {
-          ungroupedPurchased.push(item);
+          ungroupedPurchased.push(entry);
+        }
+      });
+      (appData.friend_requests || []).filter(f => f.purchased).forEach(f => {
+        const entry = {
+          id: f.id,
+          category: f.category,
+          name: f.item_name,
+          friend_name: f.friend_name,
+          settled: f.settled,
+          paid_price_jpy: f.paid_price_jpy,
+          paid_price_eur: f.paid_price_eur,
+          store_name: f.store_name,
+          tax_free: f.tax_free,
+          receipt_id: f.receipt_id,
+          _isFriend: true
+        };
+        if (f.receipt_id && receiptsMap.has(f.receipt_id)) {
+          if (!groupedByReceipt.has(f.receipt_id)) groupedByReceipt.set(f.receipt_id, []);
+          groupedByReceipt.get(f.receipt_id).push(entry);
+        } else {
+          ungroupedPurchased.push(entry);
         }
       });
 
@@ -1098,16 +1124,23 @@
           </tr>
         `);
         items.forEach(item => {
+          const friendBadge = item._isFriend
+            ? ` <span class="badge" style="font-size:0.72rem; padding:0.1rem 0.4rem; color:var(--yellow);">Amigo: ${esc(item.friend_name)}</span>`
+            : "";
+          const actions = item._isFriend
+            ? `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+               ${!item.settled ? `<button class="btn-sm btn-outline" title="Saldar deuda" onclick="settleFriendItem(${item.id})">Pagado</button>` : ""}
+               <button class="btn-sm btn-outline" title="Devolver a encargos" onclick="unbuyFriendItem(${item.id})">↩</button>
+               <button class="btn-sm btn-red" onclick="deleteFriendRequest(${item.id})">Borrar</button>`
+            : `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+               <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
+               <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>`;
           bRows.push(`
             <tr>
               <td>#${item.id}</td>
-              <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong></td>
+              <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}</td>
               <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
-              <td style="white-space:nowrap;">
-                <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
-                <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
-                <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
-              </td>
+              <td style="white-space:nowrap;">${actions}</td>
             </tr>
           `);
         });
@@ -1115,17 +1148,24 @@
 
       // 2. Compras individuales sin ticket agrupado
       ungroupedPurchased.forEach(item => {
+        const friendBadge = item._isFriend
+          ? ` <span class="badge" style="font-size:0.72rem; padding:0.1rem 0.4rem; color:var(--yellow);">Amigo: ${esc(item.friend_name)}</span>`
+          : "";
+        const actions = item._isFriend
+          ? `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+             ${!item.settled ? `<button class="btn-sm btn-outline" title="Saldar deuda" onclick="settleFriendItem(${item.id})">Pagado</button>` : ""}
+             <button class="btn-sm btn-outline" title="Devolver a encargos" onclick="unbuyFriendItem(${item.id})">↩</button>
+             <button class="btn-sm btn-red" onclick="deleteFriendRequest(${item.id})">Borrar</button>`
+          : `<button class="btn-sm btn-outline" title="Subir foto de ticket" onclick="triggerTicketUpload('item', ${item.id})">Ticket</button>
+             <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+             <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
+             <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>`;
         bRows.push(`
           <tr>
             <td>#${item.id}</td>
-            <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
+            <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
             <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
-            <td style="white-space:nowrap;">
-              <button class="btn-sm btn-outline" title="Subir foto de ticket" onclick="triggerTicketUpload('item', ${item.id})">Ticket</button>
-              <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
-              <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
-              <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>
-            </td>
+            <td style="white-space:nowrap;">${actions}</td>
           </tr>
         `);
       });
@@ -1489,6 +1529,18 @@
         </div>
       `).join("") : `<div class="muted" style="font-size:0.83rem;">No hay artículos pendientes en wishlist.</div>`;
 
+      const pendingFriends = (appData?.friend_requests || []).filter(f => !f.purchased);
+      const fList = document.getElementById("batch-friends-list");
+      if (fList) {
+        fList.innerHTML = pendingFriends.length ? pendingFriends.map(f => `
+          <div style="display:flex; align-items:center; gap:0.5rem; background:#0f172a; padding:0.35rem 0.55rem; border-radius:8px; border:1px solid var(--border);">
+            <input type="checkbox" class="batch-f-check" data-id="${f.id}" onchange="updateBatchSummary()" style="flex:none; min-width:auto; width:16px; height:16px; accent-color:var(--yellow);" />
+            <span style="flex:1; font-size:0.84rem;">#${f.id} [<strong>${esc(f.friend_name)}</strong>] ${esc(f.item_name)}</span>
+            <input type="number" class="batch-f-price" data-id="${f.id}" value="${f.max_price_jpy || ''}" placeholder="¥" min="1" oninput="updateBatchSummary()" style="flex:0 0 95px; min-width:95px; padding:0.28rem 0.45rem; font-size:0.82rem;" />
+          </div>
+        `).join("") : `<div class="muted" style="font-size:0.83rem;">No hay encargos de amigos pendientes.</div>`;
+      }
+
       document.getElementById("batch-extra-list").innerHTML = "";
       const photoEl = document.getElementById("batch-photo");
       if (photoEl) photoEl.value = "";
@@ -1503,6 +1555,11 @@
       document.querySelectorAll(".batch-w-check:checked").forEach(chk => {
         const id = Number(chk.dataset.id);
         const price = Number(document.querySelector(`.batch-w-price[data-id="${id}"]`)?.value || 0);
+        if (price > 0) { total += price; count++; }
+      });
+      document.querySelectorAll(".batch-f-check:checked").forEach(chk => {
+        const id = Number(chk.dataset.id);
+        const price = Number(document.querySelector(`.batch-f-price[data-id="${id}"]`)?.value || 0);
         if (price > 0) { total += price; count++; }
       });
       document.querySelectorAll(".batch-extra-row").forEach(row => {
@@ -1572,6 +1629,14 @@
         if (price > 0) wishlistItems.push({ id, paid_price_jpy: price });
       });
 
+      const friendItems = [];
+      document.querySelectorAll(".batch-f-check:checked").forEach(chk => {
+        const id = Number(chk.dataset.id);
+        const priceEl = document.querySelector(`.batch-f-price[data-id="${id}"]`);
+        const price = Number(priceEl?.value || 0);
+        if (price > 0) friendItems.push({ id, paid_price_jpy: price });
+      });
+
       const extraItems = [];
       document.querySelectorAll(".batch-extra-row").forEach(row => {
         const name = row.querySelector(".bx-name").value.trim();
@@ -1586,7 +1651,7 @@
         }
       });
 
-      if (!wishlistItems.length && !extraItems.length) {
+      if (!wishlistItems.length && !friendItems.length && !extraItems.length) {
         showToast("Marca algún artículo o añade uno extra con precio.", "error");
         return;
       }
@@ -1601,6 +1666,7 @@
           mark_store_visited: markVisited,
           tax_free: isTaxFree,
           wishlist_items: wishlistItems,
+          friend_items: friendItems,
           extra_items: extraItems,
           notify_bot: true
         })
@@ -2004,7 +2070,13 @@
     }
 
     async function buyFriendRequest(id, suggested) {
-      const val = await openPromptModal("Registrar compra de encargo", "¿Cuánto pagaste en yenes (JPY)?", suggested || "");
+      const val = await openModal({
+        title: "Registrar compra de encargo",
+        desc: "¿Cuánto pagaste en yenes (JPY)?",
+        inputValue: suggested || "",
+        okText: "Registrar",
+        okClass: "btn-green"
+      });
       if (!val || isNaN(val) || Number(val) <= 0) return;
       const res = await apiFetch(`/api/friends/${id}/buy`, {
         method: "POST",
@@ -2013,6 +2085,33 @@
       });
       if (res && res.ok) {
         showToast("Encargo marcado como comprado", "success");
+        await loadDashboard();
+      }
+    }
+
+    async function unbuyFriendItem(id) {
+      const ok = await openModal({
+        title: "Devolver a encargos",
+        desc: `¿Devolver el encargo #${id} a pendiente?`,
+        okText: "Devolver",
+        okClass: "btn-green"
+      });
+      if (!ok) return;
+      const res = await apiFetch(`/api/friends/${id}/unbuy`, { method: "POST" });
+      if (res && res.ok) {
+        showToast(`Encargo #${id} devuelto a pendiente`, "info");
+        await loadDashboard();
+      }
+    }
+
+    async function toggleFriendTaxFree(id, nextState) {
+      const res = await apiFetch(`/api/friends/${id}/taxfree`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tax_free: nextState })
+      });
+      if (res && res.ok) {
+        showToast(nextState ? "Encargo marcado como Tax-Free." : "Quitado de Tax-Free.", "info");
         await loadDashboard();
       }
     }
@@ -2026,7 +2125,12 @@
     }
 
     async function settleAllFriend(friendName) {
-      const ok = await openConfirmModal("Saldar deuda", `¿Marcar todas las compras pendientes de ${friendName} como pagadas?`);
+      const ok = await openModal({
+        title: "Saldar deuda",
+        desc: `¿Marcar todas las compras pendientes de ${friendName} como pagadas?`,
+        okText: "Saldar",
+        okClass: "btn-green"
+      });
       if (!ok) return;
       const res = await apiFetch(`/api/friends/settle-friend/${encodeURIComponent(friendName)}`, { method: "POST" });
       if (res && res.ok) {
@@ -2036,7 +2140,12 @@
     }
 
     async function deleteFriendRequest(id) {
-      const ok = await openConfirmModal("Eliminar encargo", `¿Eliminar el encargo #${id}?`);
+      const ok = await openModal({
+        title: "Eliminar encargo",
+        desc: `¿Eliminar el encargo #${id}?`,
+        okText: "Eliminar",
+        okClass: "btn-red"
+      });
       if (!ok) return;
       const res = await apiFetch(`/api/friends/${id}`, { method: "DELETE" });
       if (res && res.ok) {
@@ -2129,7 +2238,13 @@
       const condition = decodeURIComponent(btn.dataset.cond);
       const name = decodeURIComponent(btn.dataset.name);
       const suggested = Number(btn.dataset.price) || 5000;
-      const maxVal = await openPromptModal("Añadir a Wishlist", `Precio máximo en yenes (JPY) para ${name}:`, suggested);
+      const maxVal = await openModal({
+        title: "Añadir a Wishlist",
+        desc: `Precio máximo en yenes (JPY) para ${name}:`,
+        inputValue: suggested,
+        okText: "Añadir",
+        okClass: "btn-green"
+      });
       if (!maxVal || isNaN(maxVal) || Number(maxVal) <= 0) return;
       const res = await apiFetch("/api/wishlist", {
         method: "POST",

@@ -141,6 +141,7 @@ class BatchPurchasePayload(BaseModel):
     mark_store_visited: bool = True
     tax_free: Optional[bool] = None
     wishlist_items: list[BatchWishlistItem] = Field(default_factory=list)
+    friend_items: list[BatchWishlistItem] = Field(default_factory=list)
     extra_items: list[BatchExtraItem] = Field(default_factory=list)
     notify_bot: bool = True
 
@@ -321,6 +322,44 @@ async def api_delete_friend_request(item_id: int):
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Encargo no encontrado")
     return {"ok": True}
+
+
+@app.post("/api/friends/{item_id}/unbuy", dependencies=[Depends(verify_auth)])
+async def api_unbuy_friend_request(item_id: int):
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE friend_requests
+            SET purchased = 0,
+                paid_price_jpy = NULL,
+                paid_price_eur = NULL,
+                purchased_at = NULL,
+                settled = 0,
+                settled_at = NULL,
+                store_name = NULL,
+                tax_free = 0,
+                receipt_id = NULL
+            WHERE id = ? AND purchased = 1
+            """,
+            (item_id,),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Encargo comprado no encontrado")
+    return {"ok": True}
+
+
+@app.post("/api/friends/{item_id}/taxfree", dependencies=[Depends(verify_auth)])
+async def api_toggle_friend_taxfree(item_id: int, payload: TaxFreeTogglePayload):
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE friend_requests SET tax_free = ? WHERE id = ? AND purchased = 1",
+            (1 if payload.tax_free else 0, item_id),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Encargo comprado no encontrado")
+    return {"ok": True, "tax_free": payload.tax_free}
 
 
 @app.post("/api/wishlist", dependencies=[Depends(verify_auth)])
@@ -591,15 +630,17 @@ async def api_clear_purchases():
 
 @app.post("/api/purchases/batch", dependencies=[Depends(verify_auth)])
 async def api_batch_purchase(payload: BatchPurchasePayload):
-    if not payload.wishlist_items and not payload.extra_items:
+    if not payload.wishlist_items and not payload.friend_items and not payload.extra_items:
         raise HTTPException(status_code=400, detail="Selecciona o añade al menos un artículo.")
 
     store_name = payload.store_name.strip() or None
     rate, _, _ = await get_jpy_to_eur_rate()
     now_iso = datetime.now(JST).isoformat()
     recorded: list[tuple[int, str, str, int, float]] = []
-    batch_total_jpy = sum(wi.paid_price_jpy for wi in payload.wishlist_items) + sum(
-        ex.paid_price_jpy for ex in payload.extra_items
+    batch_total_jpy = (
+        sum(wi.paid_price_jpy for wi in payload.wishlist_items)
+        + sum(fi.paid_price_jpy for fi in payload.friend_items)
+        + sum(ex.paid_price_jpy for ex in payload.extra_items)
     )
     is_tf = 1 if (payload.tax_free if payload.tax_free is not None else batch_total_jpy >= TAX_FREE_MIN_JPY) else 0
 
@@ -636,6 +677,32 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                 (wi.paid_price_jpy, paid_eur, now_iso, store_name, is_tf, receipt_id, wi.id),
             )
             recorded.append((wi.id, row["category"], row["name"], wi.paid_price_jpy, paid_eur))
+
+        for fi in payload.friend_items:
+            frow = conn.execute(
+                "SELECT id, friend_name, category, item_name FROM friend_requests WHERE id = ? AND purchased = 0",
+                (fi.id,),
+            ).fetchone()
+            if frow is None:
+                continue
+            paid_eur = round(fi.paid_price_jpy * rate, 2)
+            conn.execute(
+                """
+                UPDATE friend_requests
+                SET purchased = 1,
+                    paid_price_jpy = ?,
+                    paid_price_eur = ?,
+                    purchased_at = ?,
+                    store_name = ?,
+                    tax_free = ?,
+                    receipt_id = ?
+                WHERE id = ?
+                """,
+                (fi.paid_price_jpy, paid_eur, now_iso, store_name, is_tf, receipt_id, fi.id),
+            )
+            recorded.append(
+                (fi.id, f"Amigo: {frow['friend_name']}", frow["item_name"], fi.paid_price_jpy, paid_eur)
+            )
 
         for ex in payload.extra_items:
             cond = VALID_CONDITIONS.get(ex.condition.lower(), "Cualquiera")

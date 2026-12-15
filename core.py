@@ -163,12 +163,22 @@ def init_db() -> None:
                 paid_price_jpy INTEGER,
                 paid_price_eur REAL,
                 settled INTEGER NOT NULL DEFAULT 0,
+                store_name TEXT,
+                tax_free INTEGER NOT NULL DEFAULT 0,
+                receipt_id INTEGER,
                 created_at TEXT NOT NULL,
                 purchased_at TEXT,
                 settled_at TEXT
             )
             """
         )
+        fcols = {row["name"] for row in conn.execute("PRAGMA table_info(friend_requests)").fetchall()}
+        if "store_name" not in fcols:
+            conn.execute("ALTER TABLE friend_requests ADD COLUMN store_name TEXT")
+        if "tax_free" not in fcols:
+            conn.execute("ALTER TABLE friend_requests ADD COLUMN tax_free INTEGER NOT NULL DEFAULT 0")
+        if "receipt_id" not in fcols:
+            conn.execute("ALTER TABLE friend_requests ADD COLUMN receipt_id INTEGER")
         conn.commit()
         conn.commit()
     logger.info("Base de datos SQLite lista en %s", DB_PATH)
@@ -885,7 +895,10 @@ async def identify_product_from_image(
         f"{hint_line}"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+    }
     body = {
         "contents": [
             {
@@ -901,13 +914,58 @@ async def identify_product_from_image(
         },
     }
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        resp = await client.post(url, json=body)
-        resp.raise_for_status()
-        payload = resp.json()
+    async def _discover_models(client: httpx.AsyncClient) -> list[str]:
+        try:
+            r = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"x-goog-api-key": GEMINI_API_KEY},
+            )
+            if r.status_code != 200:
+                return []
+            models_data = r.json().get("models", [])
+            valid = []
+            for m in models_data:
+                methods = m.get("supportedGenerationMethods", [])
+                name = str(m.get("name", "")).removeprefix("models/")
+                if "generateContent" in methods and "gemini" in name.lower():
+                    valid.append(name)
+            # Priorizar modelos flash más recientes
+            valid.sort(key=lambda n: ("flash" not in n.lower(), "lite" in n.lower(), n), reverse=False)
+            flash_first = [n for n in valid if "flash" in n.lower()]
+            others = [n for n in valid if "flash" not in n.lower()]
+            return flash_first + others
+        except Exception:
+            return []
 
-    text = payload["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    candidates = [GEMINI_MODEL] if GEMINI_MODEL else []
+    for fallback in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+
+    last_err = None
+    discovered_checked = False
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        idx = 0
+        while idx < len(candidates):
+            model = candidates[idx]
+            idx += 1
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            resp = await client.post(url, headers=headers, json=body)
+            if resp.status_code == 404:
+                last_err = f"Modelo {model}: 404 ({resp.text[:160]})"
+                if not discovered_checked:
+                    discovered_checked = True
+                    for d_model in await _discover_models(client):
+                        if d_model not in candidates:
+                            candidates.append(d_model)
+                continue
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Error Gemini ({resp.status_code}) en {model}: {resp.text[:240]}")
+            payload = resp.json()
+            text = payload["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text)
+
+    raise RuntimeError(last_err or "No se encontró ningún modelo Gemini compatible con tu clave.")
 
 
 async def notify_telegram(text: str) -> bool:
