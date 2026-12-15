@@ -951,8 +951,8 @@ async def identify_product_from_image(
             idx += 1
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             resp = await client.post(url, headers=headers, json=body)
-            if resp.status_code == 404:
-                last_err = f"Modelo {model}: 404 ({resp.text[:160]})"
+            if resp.status_code in (404, 429, 503):
+                last_err = f"Modelo {model}: {resp.status_code} ({resp.text[:180]})"
                 if not discovered_checked:
                     discovered_checked = True
                     for d_model in await _discover_models(client):
