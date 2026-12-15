@@ -2228,9 +2228,22 @@
         }
 
         const urls = d.market_urls || {};
+        const confColor = d.confidence === "alta" ? "var(--green)" : d.confidence === "baja" ? "var(--red)" : "var(--yellow)";
+        const altsHtml = (d.alternatives && d.alternatives.length)
+          ? `<div class="muted" style="margin-top:0.35rem;">Posibles alternativas: ${d.alternatives.map(a => {
+              const qa = encodeURIComponent(a);
+              return `<a target="_blank" href="https://www.jpfans.com/search?keyword=${qa}">${esc(a)}</a>`;
+            }).join(" · ")}</div>`
+          : "";
         box.innerHTML = `
-          <div><strong>${esc(d.name)}</strong> <span class="muted">[${esc(d.category)} | ${esc(d.condition)}]</span></div>
+          <div>
+            <strong>${esc(d.name)}</strong>
+            <span class="muted">[${esc(d.category)} | ${esc(d.condition)}]</span>
+            <span style="color:${confColor}; font-size:0.78rem; margin-left:0.35rem;">Confianza: ${esc(d.confidence || "media")}</span>
+            ${d.model_used ? `<span class="muted" style="font-size:0.74rem;">(${esc(d.model_used)})</span>` : ""}
+          </div>
           ${d.details ? `<div class="muted" style="margin-top:0.2rem;">${esc(d.details)}</div>` : ""}
+          ${altsHtml}
           ${priceHtml}
           ${matchHtml}
           <div class="muted" style="margin-top:0.4rem;">

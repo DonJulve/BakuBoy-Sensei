@@ -470,6 +470,10 @@ async def api_identify_photo(
     prod_cat = str(result.get("category") or "Otros").strip()
     prod_cond = str(result.get("condition") or "Desconocido").strip()
     prod_details = str(result.get("details") or "").strip()
+    prod_confidence = str(result.get("confidence") or "media").strip().lower()
+    prod_model = str(result.get("model_used") or "").strip()
+    raw_alts = result.get("alternatives") or []
+    alternatives = [str(a).strip() for a in raw_alts if str(a).strip() and str(a).strip().lower() != prod_name.lower()][:3]
 
     hint_price = parse_yen_amount(hint) if hint.strip() else None
     detected_price = result.get("detected_price_jpy")
@@ -492,6 +496,9 @@ async def api_identify_photo(
 
     return {
         "name": prod_name,
+        "alternatives": alternatives,
+        "confidence": prod_confidence,
+        "model_used": prod_model,
         "category": prod_cat,
         "condition": prod_cond,
         "details": prod_details,

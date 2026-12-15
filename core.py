@@ -883,15 +883,20 @@ async def identify_product_from_image(
     b64_data = base64.b64encode(image_bytes).decode("ascii")
     hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
     prompt = (
-        "Eres un experto en coleccionismo japonés (especialmente Bakugan, BakuTech, "
-        "videojuegos y consolas Nintendo, y tiendas de segunda mano de Japón como Mandarake, "
-        "Suruga-ya y Hard Off).\n"
-        "Analiza la imagen y devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
-        '- "name": nombre exacto del producto (en inglés/romaji estándar de coleccionista).\n'
+        "Eres un experto en coleccionismo japonés (Bakugan Battle Brawlers, New Vestroia, "
+        "Gundalian Invaders, Mechtanium Surge, BakuTech, y consolas/juegos Nintendo).\n"
+        "REGLA CRÍTICA: NUNCA inventes nombres ficticios de Bakugan ni de juegos. "
+        "Si es una figura suelta sin caja ni texto y no estás 100% seguro del molde exacto, "
+        "pon confidence='baja' o 'media', da tu mejor estimación real en 'name' y ofrece 2 o 3 "
+        "candidatos reales en 'alternatives'. Si hay texto japonés, caja o etiqueta, léelo con precisión.\n"
+        "Devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
+        '- "name": nombre real del producto (ej. "Darkus Dharak", "BakuTech Flare Dragaon", "Pokemon Emerald GBA").\n'
+        '- "alternatives": lista de 0 a 3 nombres reales alternativos si hay duda con el molde.\n'
+        '- "confidence": una de ["alta", "media", "baja"].\n'
         '- "category": una de ["BakuTech", "Bakugan", "Nintendo", "Otros"].\n'
         '- "condition": una de ["CIB", "Suelto", "Precintado", "Junk", "Desconocido"].\n'
         '- "detected_price_jpy": número entero en yenes si ves una etiqueta de precio clara, o null.\n'
-        '- "details": explicación breve de 1 frase en español (edición, atributo, región o estado).'
+        '- "details": explicación breve en español (atributo/color, rasgo clave o texto leído).'
         f"{hint_line}"
     )
 
@@ -935,15 +940,15 @@ async def identify_product_from_image(
                     and not any(bad in low for bad in excluded)
                 ):
                     valid.append(name)
-            flash_lite = [n for n in valid if "flash-lite" in n.lower()]
             flash_other = [n for n in valid if "flash" in n.lower() and "flash-lite" not in n.lower()]
-            rest = [n for n in valid if "flash" not in n.lower()]
-            return (flash_lite + flash_other + rest)[:6]
+            pro_models = [n for n in valid if "pro" in n.lower()]
+            flash_lite = [n for n in valid if "flash-lite" in n.lower()]
+            return (flash_other + pro_models + flash_lite)[:6]
         except Exception:
             return []
 
     candidates = [GEMINI_MODEL] if GEMINI_MODEL else []
-    for fallback in ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+    for fallback in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"):
         if fallback not in candidates:
             candidates.append(fallback)
 
@@ -979,7 +984,10 @@ async def identify_product_from_image(
             text = payload["candidates"][0]["content"]["parts"][0]["text"].strip()
             if text.startswith("```"):
                 text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
-            return json.loads(text)
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                parsed["model_used"] = model
+            return parsed
 
     raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
 
