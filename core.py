@@ -870,52 +870,20 @@ def fuzzy_find_friend_request(query: str, include_purchased: bool = False) -> Op
     return dict(best_row) if best_row is not None and best_score >= 0.45 else None
 
 
-async def identify_product_from_image(
-    image_bytes: bytes, mime_type: str = "image/jpeg", user_hint: str = ""
-) -> dict[str, Any]:
-    """
-    Identifica un artículo de coleccionismo (Bakugan/BakuTech/Nintendo/etc.)
-    mediante la API REST de Gemini Vision.
-    """
+async def _call_gemini_json(parts: list[dict[str, Any]], temperature: float = 0.2) -> dict[str, Any]:
+    """Llama a Gemini REST API con cabecera x-goog-api-key y fallback automático de modelos."""
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY no configurada")
-
-    b64_data = base64.b64encode(image_bytes).decode("ascii")
-    hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
-    prompt = (
-        "Eres un experto en coleccionismo japonés (Bakugan Battle Brawlers, New Vestroia, "
-        "Gundalian Invaders, Mechtanium Surge, BakuTech, y consolas/juegos Nintendo).\n"
-        "REGLA CRÍTICA: NUNCA inventes nombres ficticios de Bakugan ni de juegos. "
-        "Si es una figura suelta sin caja ni texto y no estás 100% seguro del molde exacto, "
-        "pon confidence='baja' o 'media', da tu mejor estimación real en 'name' y ofrece 2 o 3 "
-        "candidatos reales en 'alternatives'. Si hay texto japonés, caja o etiqueta, léelo con precisión.\n"
-        "Devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
-        '- "name": nombre real del producto (ej. "Darkus Dharak", "BakuTech Flare Dragaon", "Pokemon Emerald GBA").\n'
-        '- "alternatives": lista de 0 a 3 nombres reales alternativos si hay duda con el molde.\n'
-        '- "confidence": una de ["alta", "media", "baja"].\n'
-        '- "category": una de ["BakuTech", "Bakugan", "Nintendo", "Otros"].\n'
-        '- "condition": una de ["CIB", "Suelto", "Precintado", "Junk", "Desconocido"].\n'
-        '- "detected_price_jpy": número entero en yenes si ves una etiqueta de precio clara, o null.\n'
-        '- "details": explicación breve en español (atributo/color, rasgo clave o texto leído).'
-        f"{hint_line}"
-    )
 
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY,
     }
     body = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt},
-                    {"inline_data": {"mime_type": mime_type, "data": b64_data}},
-                ]
-            }
-        ],
+        "contents": [{"parts": parts}],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "temperature": 0.2,
+            "temperature": temperature,
         },
     }
 
@@ -990,6 +958,71 @@ async def identify_product_from_image(
             return parsed
 
     raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
+
+
+async def identify_product_from_image(
+    image_bytes: bytes, mime_type: str = "image/jpeg", user_hint: str = ""
+) -> dict[str, Any]:
+    """
+    Identifica un artículo de coleccionismo (Bakugan/BakuTech/Nintendo/etc.)
+    y estima su rango de precio medio en tiendas japonesas online.
+    """
+    b64_data = base64.b64encode(image_bytes).decode("ascii")
+    hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
+    prompt = (
+        "Eres un experto en coleccionismo japonés (Bakugan Battle Brawlers, New Vestroia, "
+        "Gundalian Invaders, Mechtanium Surge, BakuTech, y consolas/juegos Nintendo).\n"
+        "REGLA CRÍTICA: NUNCA inventes nombres ficticios de Bakugan ni de juegos. "
+        "Si es una figura suelta sin caja ni texto y no estás 100% seguro del molde exacto, "
+        "pon confidence='baja' o 'media', da tu mejor estimación real en 'name' y ofrece 2 o 3 "
+        "candidatos reales en 'alternatives'. Si hay texto japonés, caja o etiqueta, léelo con precisión.\n"
+        "Devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
+        '- "name": nombre real del producto (ej. "Darkus Dharak", "BakuTech Flare Dragaon", "Pokemon Emerald GBA").\n'
+        '- "alternatives": lista de 0 a 3 nombres reales alternativos si hay duda con el molde.\n'
+        '- "confidence": una de ["alta", "media", "baja"].\n'
+        '- "category": una de ["BakuTech", "Bakugan", "Nintendo", "Otros"].\n'
+        '- "condition": una de ["CIB", "Suelto", "Precintado", "Junk", "Desconocido"].\n'
+        '- "detected_price_jpy": número entero en yenes si ves una etiqueta de precio clara, o null.\n'
+        '- "estimated_market_jpy_min": precio mínimo orientativo en yenes en tiendas japonesas (Mercari JP, Suruga-ya, Mandarake, Yahoo Auctions) para ese estado, o null si no se puede estimar.\n'
+        '- "estimated_market_jpy_max": precio máximo orientativo en yenes en esas tiendas para ese estado, o null.\n'
+        '- "market_price_note": frase breve en español sobre el precio orientativo en Japón (ej. "En Mercari/Suruga-ya suelto suele verse entre 1.500 y 3.000 ¥").\n'
+        '- "details": explicación breve en español (atributo/color, rasgo clave o texto leído).'
+        f"{hint_line}"
+    )
+    parts = [
+        {"text": prompt},
+        {"inline_data": {"mime_type": mime_type, "data": b64_data}},
+    ]
+    return await _call_gemini_json(parts, temperature=0.2)
+
+
+async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
+    """Traduce conversaciones en ambas direcciones (Español <-> Japonés/Romaji)."""
+    dir_norm = (direction or "auto").strip().lower()
+    if dir_norm == "es-ja":
+        dir_rule = "Traduce SIEMPRE del español a japonés natural y educado (Teineigo / estilo tienda)."
+    elif dir_norm == "ja-es":
+        dir_rule = "Traduce SIEMPRE del japonés (kanji, kana o romaji) a español natural y claro."
+    else:
+        dir_rule = (
+            "Detecta automáticamente el idioma del texto:\n"
+            "- Si está en español, tradúcelo a japonés natural y educado (Teineigo / estilo tienda).\n"
+            "- Si está en japonés (kanji, kana o romaji), tradúcelo a español natural y claro."
+        )
+
+    prompt = (
+        "Eres un intérprete bidireccional experto en español y japonés para un turista español "
+        "comprando en tiendas de coleccionismo y segunda mano en Japón.\n"
+        f"{dir_rule}\n"
+        "Devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
+        '- "direction": "ES -> JA" o "JA -> ES".\n'
+        '- "japanese": frase en japonés (kanji/kana).\n'
+        '- "romaji": lectura en romaji de la frase japonesa.\n'
+        '- "spanish": frase en español.\n'
+        '- "note": nota muy breve en español si ayuda (o cadena vacía).\n\n'
+        f"Texto a traducir:\n{text.strip()}"
+    )
+    return await _call_gemini_json([{"text": prompt}], temperature=0.2)
 
 
 async def notify_telegram(text: str) -> bool:

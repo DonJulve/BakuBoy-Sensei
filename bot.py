@@ -68,6 +68,7 @@ from core import (
     parse_yen_amount,
     set_budget_eur,
     toggle_store_visited,
+    translate_es_ja,
 )
 
 logging.basicConfig(
@@ -1333,6 +1334,41 @@ async def cmd_friend_settled(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 @restricted
+async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /traducir <texto>: traduce Español <-> Japonés educado."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/traducir <frase en español o japonés>`\n"
+            "Ejemplo: `/traducir ¿Tienen este Bakugan con caja?`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    if not GEMINI_API_KEY:
+        await update.message.reply_text("Configura `GEMINI_API_KEY` en `.env` para usar el traductor.", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    text = " ".join(context.args).strip()
+    try:
+        res = await translate_es_ja(text)
+    except Exception as exc:
+        await update.message.reply_text(f"Error al traducir: {exc or type(exc).__name__}")
+        return
+
+    lines = [
+        f"*Traducción ({res.get('direction', 'ES <-> JP')}):*",
+        f"\n`{res.get('japanese', '')}`",
+    ]
+    if res.get("romaji"):
+        lines.append(f"_{md_escape(res['romaji'])}_")
+    if res.get("spanish"):
+        lines.append(f"\n*ES:* {md_escape(res['spanish'])}")
+    if res.get("note"):
+        lines.append(f"_{md_escape(res['note'])}_")
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handler de /backup: envía hunter.db al usuario bajo demanda."""
     if not DB_PATH.exists():
@@ -1443,6 +1479,21 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     ]
     if prod_details:
         lines.append(f"• Detalle: _{md_escape(prod_details)}_")
+
+    est_min = result.get("estimated_market_jpy_min")
+    est_max = result.get("estimated_market_jpy_max")
+    est_note = str(result.get("market_price_note") or "").strip()
+    if est_min or est_max or est_note:
+        fx_rate, _, _ = await get_jpy_to_eur_rate()
+        if est_min and est_max:
+            lines.append(
+                f"• Precio medio online (JP): *{format_jpy(int(est_min))} – {format_jpy(int(est_max))}* "
+                f"(~{int(est_min) * fx_rate:.2f} – {int(est_max) * fx_rate:.2f} €)"
+            )
+        elif est_min:
+            lines.append(f"• Precio medio online (JP): desde *{format_jpy(int(est_min))}* (~{int(est_min) * fx_rate:.2f} €)")
+        if est_note:
+            lines.append(f"  _{md_escape(est_note)}_")
 
     buttons = []
     if price_jpy and price_jpy > 0:
@@ -1627,6 +1678,7 @@ async def post_init(application: Application) -> None:
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
         BotCommand("frases", "Frases en japonés para tiendas"),
+        BotCommand("traducir", "Traductor libre Español <-> Japonés"),
         BotCommand("backup", "Descarga copia de seguridad de la BD"),
         BotCommand("help", "Muestra la ayuda del bot"),
     ]
@@ -1735,6 +1787,7 @@ def main() -> None:
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
     app.add_handler(CommandHandler("frases", cmd_phrases))
+    app.add_handler(CommandHandler("traducir", cmd_translate))
     app.add_handler(CommandHandler("backup", cmd_backup))
     app.add_handler(CallbackQueryHandler(handle_inline_callback))
     app.add_handler(MessageHandler(filters.LOCATION, handle_location))

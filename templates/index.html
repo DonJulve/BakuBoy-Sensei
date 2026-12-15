@@ -627,7 +627,7 @@
         </div>
       </div>
       <div class="header-actions">
-        <button class="btn-outline" onclick="openJpGuide()">Guía JP / Frases</button>
+        <button class="btn-outline" onclick="openJpGuide()">Guía JP / Traductor</button>
         <button class="btn-outline" onclick="notifyToday()">Itinerario hoy al Bot</button>
         <button class="btn-outline" onclick="notifyBalance()">Balance compras al Bot</button>
         <button class="btn-outline" onclick="downloadExcel()">Excel (.xlsx)</button>
@@ -686,7 +686,7 @@
         <div style="border-top:1px solid var(--border); margin-top:0.85rem; padding-top:0.75rem;">
           <strong style="font-size:0.9rem; display:block; margin-bottom:0.45rem;">Identificar producto por foto (Gemini Vision)</strong>
           <form class="inline-form" style="margin-bottom:0.45rem;" onsubmit="identifyPhoto(event)">
-            <input id="photo-eval-file" type="file" accept="image/*" capture="environment" required style="padding:0.35rem; font-size:0.82rem;" />
+            <input id="photo-eval-file" type="file" accept="image/*" required style="padding:0.35rem; font-size:0.82rem;" />
             <input id="photo-eval-hint" placeholder="Precio ¥ o pista (opc.)" />
             <button type="submit" id="photo-eval-btn">Identificar foto</button>
           </form>
@@ -931,7 +931,7 @@
         </div>
         <div>
           <label class="muted" style="display:block; margin-bottom:0.25rem;">Foto del ticket (opcional — se guarda en tu servidor)</label>
-          <input id="batch-photo" type="file" accept="image/*" capture="environment" style="width:100%; padding:0.35rem; font-size:0.82rem;" />
+          <input id="batch-photo" type="file" accept="image/*" style="width:100%; padding:0.35rem; font-size:0.82rem;" />
         </div>
       </div>
       <div class="modal-actions">
@@ -943,9 +943,22 @@
 
   <div id="jp-modal-backdrop" class="modal-backdrop" onclick="if (event.target === this) closeJpGuide()">
     <div class="modal-box wide" role="dialog" aria-modal="true">
-      <h3>Guía Rápida de Tienda en Japón</h3>
-      <p>Toca una frase para verla en pantalla grande y enseñársela al dependiente.</p>
+      <h3>Guía Rápida y Traductor (ES ↔ JP)</h3>
+      <p>Traduce cualquier frase al instante o toca una frase rápida para enseñarla en pantalla grande al dependiente.</p>
       <div style="display:grid; gap:0.85rem;">
+        <div>
+          <strong style="font-size:0.88rem;">Traductor libre (Español ↔ Japonés educado):</strong>
+          <form class="inline-form" style="margin-top:0.4rem; margin-bottom:0.45rem;" onsubmit="runTranslator(event)">
+            <select id="tr-dir" style="flex:0 0 135px; min-width:120px;">
+              <option value="auto">Auto (ES ↔ JP)</option>
+              <option value="es-ja">ES → JP</option>
+              <option value="ja-es">JP → ES</option>
+            </select>
+            <input id="tr-input" placeholder="Escribe en español, japonés o romaji..." required />
+            <button type="submit" id="tr-btn">Traducir</button>
+          </form>
+          <div id="tr-result" class="eval-box muted" style="display:none; margin-top:0;"></div>
+        </div>
         <div>
           <strong style="font-size:0.88rem;">Frases para enseñar al dependiente:</strong>
           <div id="jp-phrases-list" style="display:grid; gap:0.4rem; margin-top:0.4rem;"></div>
@@ -1982,6 +1995,64 @@
       document.getElementById("jp-card-backdrop").classList.remove("open");
     }
 
+    let _lastTranslation = null;
+
+    async function runTranslator(e) {
+      e.preventDefault();
+      const input = document.getElementById("tr-input");
+      const text = input.value.trim();
+      if (!text) return;
+      const btn = document.getElementById("tr-btn");
+      const box = document.getElementById("tr-result");
+      btn.disabled = true;
+      box.style.display = "block";
+      box.innerHTML = `<span class="muted">Traduciendo...</span>`;
+
+      try {
+        const direction = document.getElementById("tr-dir")?.value || "auto";
+        const res = await fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, direction })
+        });
+        const d = await res.json();
+        if (!res.ok) {
+          box.innerHTML = `<span style="color:var(--red);">${esc(d.detail || "Error al traducir.")}</span>`;
+          return;
+        }
+        _lastTranslation = d;
+        const isJaToEs = (d.direction || "").toUpperCase().startsWith("JA");
+        const primaryBlock = isJaToEs
+          ? `<div style="font-size:1.1rem; font-weight:700; color:#fff;">${esc(d.spanish || "")}</div>
+             <div style="margin-top:0.3rem; font-size:0.9rem; color:var(--accent);">${esc(d.japanese || "")}</div>
+             ${d.romaji ? `<div class="muted" style="font-size:0.8rem;">${esc(d.romaji)}</div>` : ""}`
+          : `<div style="font-size:1.15rem; font-weight:700; color:#fff;">${esc(d.japanese || "")}</div>
+             ${d.romaji ? `<div class="muted" style="font-size:0.82rem;">${esc(d.romaji)}</div>` : ""}
+             <div style="margin-top:0.3rem; font-size:0.88rem;">${esc(d.spanish || "")}</div>`;
+        box.innerHTML = `
+          <div style="font-size:0.78rem; color:var(--accent); margin-bottom:0.25rem;">${esc(d.direction || "ES ↔ JP")}</div>
+          ${primaryBlock}
+          ${d.note ? `<div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">${esc(d.note)}</div>` : ""}
+          <div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
+            <button type="button" class="btn-sm btn-green" onclick="openTranslatedCard()">Pantalla grande</button>
+            <button type="button" class="btn-sm btn-outline" onclick="copyJpTerm(_lastTranslation.japanese || '', 'Traducción JP')">Copiar JP</button>
+          </div>
+        `;
+      } catch {
+        box.innerHTML = `<span style="color:var(--red);">Error de conexión con el servidor.</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function openTranslatedCard() {
+      if (!_lastTranslation) return;
+      document.getElementById("jp-card-es").textContent = _lastTranslation.spanish || "";
+      document.getElementById("jp-card-ja").textContent = _lastTranslation.japanese || "";
+      document.getElementById("jp-card-ro").textContent = _lastTranslation.romaji || "";
+      document.getElementById("jp-card-backdrop").classList.add("open");
+    }
+
     async function copyJpTerm(term, label) {
       let copied = false;
       if (navigator.clipboard && window.isSecureContext) {
@@ -2227,6 +2298,24 @@
           actionBtns += `<button type="button" class="btn-sm btn-green" onclick="buyFriendRequest(${d.friend_match.id}, ${d.price_jpy || d.friend_match.max_price_jpy || 0})">Comprado para ${esc(d.friend_match.friend_name)}</button>`;
         }
 
+        let estMarketHtml = "";
+        if (d.estimated_market) {
+          const em = d.estimated_market;
+          let rangeTxt = "";
+          if (em.min_jpy && em.max_jpy) {
+            rangeTxt = `<strong>${fmtJpy(em.min_jpy)} – ${fmtJpy(em.max_jpy)}</strong> (~${em.min_eur.toFixed(2)} – ${em.max_eur.toFixed(2)} €)`;
+          } else if (em.min_jpy) {
+            rangeTxt = `desde <strong>${fmtJpy(em.min_jpy)}</strong> (~${em.min_eur.toFixed(2)} €)`;
+          } else if (em.max_jpy) {
+            rangeTxt = `hasta <strong>${fmtJpy(em.max_jpy)}</strong> (~${em.max_eur.toFixed(2)} €)`;
+          }
+          estMarketHtml = `
+            <div style="margin-top:0.35rem; padding:0.4rem 0.55rem; background:rgba(56,189,248,0.08); border-radius:6px; border:1px solid var(--border); font-size:0.84rem;">
+              Precio medio orientativo online (JP): ${rangeTxt || "ver nota"}
+              ${em.note ? `<div class="muted" style="font-size:0.8rem; margin-top:0.15rem;">${esc(em.note)}</div>` : ""}
+            </div>`;
+        }
+
         const urls = d.market_urls || {};
         const confColor = d.confidence === "alta" ? "var(--green)" : d.confidence === "baja" ? "var(--red)" : "var(--yellow)";
         const altsHtml = (d.alternatives && d.alternatives.length)
@@ -2243,6 +2332,7 @@
             ${d.model_used ? `<span class="muted" style="font-size:0.74rem;">(${esc(d.model_used)})</span>` : ""}
           </div>
           ${d.details ? `<div class="muted" style="margin-top:0.2rem;">${esc(d.details)}</div>` : ""}
+          ${estMarketHtml}
           ${altsHtml}
           ${priceHtml}
           ${matchHtml}

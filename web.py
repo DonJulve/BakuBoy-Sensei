@@ -54,6 +54,7 @@ from core import (
     set_budget_eur,
     set_store_note,
     set_store_visited,
+    translate_es_ja,
 )
 
 BASE_WEB_DIR = Path(__file__).resolve().parent
@@ -161,6 +162,11 @@ class FriendRequestCreate(BaseModel):
 class FriendPurchasePayload(BaseModel):
     paid_price_jpy: int = Field(..., gt=0)
     notify_bot: bool = True
+
+
+class TranslatePayload(BaseModel):
+    text: str = Field(..., min_length=1, max_length=600)
+    direction: str = Field(default="auto")
 
 
 # ---------------------------------------------------------------------------
@@ -494,6 +500,29 @@ async def api_identify_photo(
 
     friend_match = fuzzy_find_friend_request(prod_name, include_purchased=False)
 
+    rate, _, _ = await get_jpy_to_eur_rate()
+    est_min = result.get("estimated_market_jpy_min")
+    est_max = result.get("estimated_market_jpy_max")
+    try:
+        est_min = int(est_min) if est_min else None
+    except (TypeError, ValueError):
+        est_min = None
+    try:
+        est_max = int(est_max) if est_max else None
+    except (TypeError, ValueError):
+        est_max = None
+    est_note = str(result.get("market_price_note") or "").strip()
+
+    estimated_market = None
+    if est_min or est_max or est_note:
+        estimated_market = {
+            "min_jpy": est_min,
+            "max_jpy": est_max,
+            "min_eur": round(est_min * rate, 2) if est_min else None,
+            "max_eur": round(est_max * rate, 2) if est_max else None,
+            "note": est_note,
+        }
+
     return {
         "name": prod_name,
         "alternatives": alternatives,
@@ -503,11 +532,26 @@ async def api_identify_photo(
         "condition": prod_cond,
         "details": prod_details,
         "price_jpy": price_jpy,
+        "estimated_market": estimated_market,
         "evaluation": evaluation,
         "wishlist_match": wishlist_match,
         "friend_match": friend_match,
         "market_urls": market_search_urls(prod_name),
     }
+
+
+@app.post("/api/translate", dependencies=[Depends(verify_auth)])
+async def api_translate(payload: TranslatePayload):
+    if not GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=400,
+            detail="Falta GEMINI_API_KEY en .env para activar el traductor.",
+        )
+    try:
+        return await translate_es_ja(payload.text, direction=payload.direction)
+    except Exception as exc:
+        err_msg = str(exc) or type(exc).__name__
+        raise HTTPException(status_code=502, detail=f"Error en traductor: {err_msg}")
 
 
 @app.post("/api/budget", dependencies=[Depends(verify_auth)])
