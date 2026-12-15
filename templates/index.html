@@ -955,10 +955,15 @@
         <div>
           <strong style="font-size:0.88rem;">Traductor libre (Español ↔ Japonés educado):</strong>
           <form class="inline-form" style="margin-top:0.4rem; margin-bottom:0.45rem;" onsubmit="runTranslator(event)">
-            <select id="tr-dir" style="flex:0 0 135px; min-width:120px;">
+            <select id="tr-dir" style="flex:0 0 130px; min-width:115px;">
               <option value="auto">Auto (ES ↔ JP)</option>
               <option value="es-ja">ES → JP</option>
               <option value="ja-es">JP → ES</option>
+            </select>
+            <select id="tr-engine" style="flex:0 0 155px; min-width:130px;">
+              <option value="google">Google Translate</option>
+              <option value="auto">Auto (IA → Google)</option>
+              <option value="ai">Solo IA (tienda)</option>
             </select>
             <input id="tr-input" placeholder="Escribe en español, japonés o romaji..." required />
             <button type="submit" id="tr-btn">Traducir</button>
@@ -2113,10 +2118,11 @@
 
       try {
         const direction = document.getElementById("tr-dir")?.value || "auto";
+        const engine = document.getElementById("tr-engine")?.value || "google";
         const res = await fetch("/api/translate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, direction })
+          body: JSON.stringify({ text, direction, engine })
         });
         const d = await res.json();
         if (!res.ok) {
@@ -2132,13 +2138,17 @@
           : `<div style="font-size:1.15rem; font-weight:700; color:#fff;">${esc(d.japanese || "")}</div>
              ${d.romaji ? `<div class="muted" style="font-size:0.82rem;">${esc(d.romaji)}</div>` : ""}
              <div style="margin-top:0.3rem; font-size:0.88rem;">${esc(d.spanish || "")}</div>`;
+        const gLink = d.google_url
+          ? `<a target="_blank" href="${esc(d.google_url)}" class="badge" style="font-size:0.78rem; padding:0.25rem 0.55rem;">Abrir en Google Translate (audio)</a>`
+          : "";
         box.innerHTML = `
-          <div style="font-size:0.78rem; color:var(--accent); margin-bottom:0.25rem;">${esc(d.direction || "ES ↔ JP")}</div>
+          <div style="font-size:0.78rem; color:var(--accent); margin-bottom:0.25rem;">${esc(d.direction || "ES ↔ JP")} ${d.engine ? `<span class="muted">(${esc(d.engine)})</span>` : ""}</div>
           ${primaryBlock}
           ${d.note ? `<div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">${esc(d.note)}</div>` : ""}
-          <div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
             <button type="button" class="btn-sm btn-green" onclick="openTranslatedCard()">Pantalla grande</button>
             <button type="button" class="btn-sm btn-outline" onclick="copyJpTerm(_lastTranslation.japanese || '', 'Traducción JP')">Copiar JP</button>
+            ${gLink}
           </div>
         `;
       } catch {

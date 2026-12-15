@@ -174,6 +174,7 @@ class FriendPurchasePayload(BaseModel):
 class TranslatePayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=600)
     direction: str = Field(default="auto")
+    engine: str = Field(default="google")  # google | auto | ai
 
 
 # ---------------------------------------------------------------------------
@@ -559,13 +560,13 @@ async def api_identify_photo(
 
 @app.post("/api/translate", dependencies=[Depends(verify_auth)])
 async def api_translate(payload: TranslatePayload):
-    if not GEMINI_API_KEY and not OLLAMA_URL:
+    if payload.engine == "ai" and not GEMINI_API_KEY and not OLLAMA_URL:
         raise HTTPException(
             status_code=400,
-            detail="Configura GEMINI_API_KEY o OLLAMA_URL en .env para activar el traductor.",
+            detail="Configura GEMINI_API_KEY o OLLAMA_URL en .env, o usa el motor Google Translate.",
         )
     try:
-        return await translate_es_ja(payload.text, direction=payload.direction)
+        return await translate_es_ja(payload.text, direction=payload.direction, engine=payload.engine)
     except Exception as exc:
         err_msg = str(exc) or type(exc).__name__
         raise HTTPException(status_code=502, detail=f"Error en traductor: {err_msg}")

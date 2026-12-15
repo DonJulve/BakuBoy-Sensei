@@ -1338,7 +1338,7 @@ async def cmd_friend_settled(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 @restricted
 async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handler de /traducir <texto>: traduce Español <-> Japonés educado."""
+    """Handler de /traducir <texto>: traduce Español <-> Japonés (IA con respaldo Google Translate)."""
     if not context.args:
         await update.message.reply_text(
             "Uso: `/traducir <frase en español o japonés>`\n"
@@ -1347,13 +1347,9 @@ async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
-    if not GEMINI_API_KEY and not OLLAMA_URL:
-        await update.message.reply_text("Configura `GEMINI_API_KEY` o `OLLAMA_URL` en `.env` para usar el traductor.", parse_mode=ParseMode.MARKDOWN)
-        return
-
     text = " ".join(context.args).strip()
     try:
-        res = await translate_es_ja(text)
+        res = await translate_es_ja(text, engine="google")
     except Exception as exc:
         await update.message.reply_text(f"Error al traducir: {exc or type(exc).__name__}")
         return
@@ -1368,7 +1364,9 @@ async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         lines.append(f"\n*ES:* {md_escape(res['spanish'])}")
     if res.get("note"):
         lines.append(f"_{md_escape(res['note'])}_")
-    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+    if res.get("google_url"):
+        lines.append(f"\n[Abrir en Google Translate]({res['google_url']})")
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN, disable_web_page_preview=True)
 
 
 @restricted

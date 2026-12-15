@@ -1390,8 +1390,82 @@ async def identify_product_from_image(
     return await _call_ai_json(prompt, images=img_list, temperature=0.2, use_search=True)
 
 
-async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
-    """Traduce conversaciones en ambas direcciones (Español <-> Japonés/Romaji)."""
+async def translate_google_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
+    """Traduce Español <-> Japonés usando Google Translate (rápido, sin cuota de Gemini)."""
+    raw = text.strip()
+    dir_norm = (direction or "auto").strip().lower()
+    has_jp = bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", raw))
+
+    if dir_norm == "es-ja":
+        sl, tl = "es", "ja"
+    elif dir_norm == "ja-es":
+        sl, tl = "ja", "es"
+    else:
+        sl, tl = ("ja", "es") if has_jp else ("es", "ja")
+
+    params = [
+        ("client", "gtx"),
+        ("sl", sl),
+        ("tl", tl),
+        ("dt", "t"),
+        ("dt", "rm"),
+        ("q", raw),
+    ]
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get("https://translate.googleapis.com/translate_a/single", params=params)
+        resp.raise_for_status()
+        data = resp.json()
+
+    segments = data[0] if isinstance(data, list) and data else []
+    translated_parts: list[str] = []
+    romaji_tgt = ""
+    romaji_src = ""
+    for seg in segments:
+        if not isinstance(seg, list):
+            continue
+        if len(seg) >= 2 and seg[0] and seg[1]:
+            translated_parts.append(str(seg[0]))
+        if len(seg) >= 3 and seg[2] and not romaji_tgt:
+            romaji_tgt = str(seg[2])
+        if len(seg) >= 4 and seg[3] and not romaji_src:
+            romaji_src = str(seg[3])
+
+    translated = "".join(translated_parts).strip()
+    if sl == "es":
+        return {
+            "direction": "ES -> JA",
+            "japanese": translated,
+            "romaji": romaji_tgt,
+            "spanish": raw,
+            "note": "Traducido con Google Translate (sin consumir cuota IA).",
+            "engine": "google_translate",
+            "google_url": f"https://translate.google.com/?sl=es&tl=ja&text={quote_plus(raw)}&op=translate",
+        }
+    return {
+        "direction": "JA -> ES",
+        "japanese": raw,
+        "romaji": romaji_src,
+        "spanish": translated,
+        "note": "Traducido con Google Translate (sin consumir cuota IA).",
+        "engine": "google_translate",
+        "google_url": f"https://translate.google.com/?sl=ja&tl=es&text={quote_plus(raw)}&op=translate",
+    }
+
+
+async def translate_es_ja(
+    text: str, direction: str = "auto", engine: str = "google"
+) -> dict[str, Any]:
+    """
+    Traduce conversaciones en ambas direcciones (Español <-> Japonés/Romaji).
+    engine:
+      - 'google': Google Translate directo (rápido, sin cuota IA)
+      - 'ai': solo Gemini/Ollama (japonés más educado para tienda)
+      - 'auto': intenta IA si está configurada y hace fallback automático a Google Translate
+    """
+    eng = (engine or "auto").strip().lower()
+    if eng == "google":
+        return await translate_google_es_ja(text, direction=direction)
+
     dir_norm = (direction or "auto").strip().lower()
     if dir_norm == "es-ja":
         dir_rule = "Traduce SIEMPRE del español a japonés natural y educado (Teineigo / estilo tienda)."
@@ -1416,7 +1490,28 @@ async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
         '- "note": nota muy breve en español si ayuda (o cadena vacía).\n\n'
         f"Texto a traducir:\n{text.strip()}"
     )
-    return await _call_ai_json(prompt, temperature=0.2, use_search=False)
+
+    if eng == "ai":
+        res = await _call_ai_json(prompt, temperature=0.2, use_search=False)
+        res["engine"] = res.get("model_used") or "ai"
+        sl = "ja" if str(res.get("direction", "")).upper().startswith("JA") else "es"
+        tl = "es" if sl == "ja" else "ja"
+        res["google_url"] = f"https://translate.google.com/?sl={sl}&tl={tl}&text={quote_plus(text.strip())}&op=translate"
+        return res
+
+    # Modo 'auto': intenta IA si hay proveedor; si falla (429/503/sin clave), usa Google Translate
+    if GEMINI_API_KEY or OLLAMA_URL:
+        try:
+            res = await _call_ai_json(prompt, temperature=0.2, use_search=False)
+            res["engine"] = res.get("model_used") or "ai"
+            sl = "ja" if str(res.get("direction", "")).upper().startswith("JA") else "es"
+            tl = "es" if sl == "ja" else "ja"
+            res["google_url"] = f"https://translate.google.com/?sl={sl}&tl={tl}&text={quote_plus(text.strip())}&op=translate"
+            return res
+        except Exception as exc:
+            logger.warning("Traductor IA falló (%s). Usando respaldo Google Translate.", exc)
+
+    return await translate_google_es_ja(text, direction=direction)
 
 
 async def notify_telegram(text: str) -> bool:
