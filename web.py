@@ -12,7 +12,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from core import (
     DB_PATH,
+    GEMINI_API_KEY,
     ITINERARY_PATH,
     JST,
     RECEIPTS_DIR,
@@ -35,6 +36,8 @@ from core import (
     check_budget_warning,
     evaluate_price_data,
     format_jpy,
+    fuzzy_find_friend_request,
+    fuzzy_find_wishlist_item,
     get_budget_summary,
     get_db_connection,
     get_friends_summary,
@@ -42,9 +45,12 @@ from core import (
     get_store_notes,
     get_store_status_for_date,
     get_visited_stores,
+    identify_product_from_image,
     init_db,
     load_json_file,
+    market_search_urls,
     notify_telegram,
+    parse_yen_amount,
     set_budget_eur,
     set_store_note,
     set_store_visited,
@@ -397,6 +403,64 @@ async def api_delete_wishlist(item_id: int):
 @app.post("/api/evaluate", dependencies=[Depends(verify_auth)])
 async def api_evaluate(payload: EvaluatePayload):
     return await evaluate_price_data(payload.name, payload.price_jpy)
+
+
+@app.post("/api/identify-photo", dependencies=[Depends(verify_auth)])
+async def api_identify_photo(
+    file: UploadFile = File(...),
+    hint: str = Form(""),
+):
+    if not GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=400,
+            detail="Falta GEMINI_API_KEY en .env para activar el reconocimiento por foto.",
+        )
+
+    img_bytes = await file.read()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="La imagen está vacía.")
+
+    mime_type = file.content_type or "image/jpeg"
+    try:
+        result = await identify_product_from_image(img_bytes, mime_type, user_hint=hint.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Error analizando imagen con Gemini: {exc}")
+
+    prod_name = str(result.get("name") or "Artículo desconocido").strip()
+    prod_cat = str(result.get("category") or "Otros").strip()
+    prod_cond = str(result.get("condition") or "Desconocido").strip()
+    prod_details = str(result.get("details") or "").strip()
+
+    hint_price = parse_yen_amount(hint) if hint.strip() else None
+    detected_price = result.get("detected_price_jpy")
+    try:
+        detected_price = int(detected_price) if detected_price else None
+    except (TypeError, ValueError):
+        detected_price = None
+    price_jpy = hint_price or detected_price
+
+    evaluation = None
+    wishlist_match = None
+    if price_jpy and price_jpy > 0:
+        evaluation = await evaluate_price_data(prod_name, price_jpy)
+        wishlist_match = evaluation.get("item")
+    else:
+        wl_row = fuzzy_find_wishlist_item(prod_name, include_purchased=True)
+        wishlist_match = dict(wl_row) if wl_row is not None else None
+
+    friend_match = fuzzy_find_friend_request(prod_name, include_purchased=False)
+
+    return {
+        "name": prod_name,
+        "category": prod_cat,
+        "condition": prod_cond,
+        "details": prod_details,
+        "price_jpy": price_jpy,
+        "evaluation": evaluation,
+        "wishlist_match": wishlist_match,
+        "friend_match": friend_match,
+        "market_urls": market_search_urls(prod_name),
+    }
 
 
 @app.post("/api/budget", dependencies=[Depends(verify_auth)])

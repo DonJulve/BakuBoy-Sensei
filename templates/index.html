@@ -667,6 +667,15 @@
           </div>
           <div id="tf-cart-res" class="muted" style="font-size:0.83rem;">Suma varios artículos en tienda para comprobar el mínimo de 5.500 ¥ (reembolso aeropuerto).</div>
         </div>
+        <div style="border-top:1px solid var(--border); margin-top:0.85rem; padding-top:0.75rem;">
+          <strong style="font-size:0.9rem; display:block; margin-bottom:0.45rem;">Identificar producto por foto (Gemini Vision)</strong>
+          <form class="inline-form" style="margin-bottom:0.45rem;" onsubmit="identifyPhoto(event)">
+            <input id="photo-eval-file" type="file" accept="image/*" capture="environment" required style="padding:0.35rem; font-size:0.82rem;" />
+            <input id="photo-eval-hint" placeholder="Precio ¥ o pista (opc.)" />
+            <button type="submit" id="photo-eval-btn">Identificar foto</button>
+          </form>
+          <div id="photo-eval-result" class="eval-box muted" style="display:none;"></div>
+        </div>
       </section>
     </div>
 
@@ -2032,6 +2041,109 @@
       const res = await apiFetch(`/api/friends/${id}`, { method: "DELETE" });
       if (res && res.ok) {
         showToast(`Encargo #${id} eliminado`, "info");
+        await loadDashboard();
+      }
+    }
+
+    async function identifyPhoto(e) {
+      e.preventDefault();
+      const fileInput = document.getElementById("photo-eval-file");
+      const file = fileInput.files[0];
+      if (!file) return;
+
+      const btn = document.getElementById("photo-eval-btn");
+      const box = document.getElementById("photo-eval-result");
+      btn.disabled = true;
+      box.style.display = "block";
+      box.innerHTML = `<span class="muted">Analizando foto con Gemini Vision...</span>`;
+
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("hint", document.getElementById("photo-eval-hint").value || "");
+
+      try {
+        const res = await fetch("/api/identify-photo", { method: "POST", body: formData });
+        const d = await res.json();
+        if (!res.ok) {
+          box.innerHTML = `<span style="color:var(--red);">${esc(d.detail || "Error al identificar la foto.")}</span>`;
+          return;
+        }
+
+        let priceHtml = "";
+        if (d.evaluation) {
+          const ev = d.evaluation;
+          const taxTxt = ev.tax_free_applies
+            ? `Tax-Free: ${fmtJpy(ev.tax_free_jpy)} (~${ev.tax_free_eur.toFixed(2)} €)`
+            : "Sin Tax-Free";
+          priceHtml = `<div style="margin-top:0.3rem;">Precio: <strong>${fmtJpy(ev.price_jpy)}</strong> (${ev.price_eur.toFixed(2)} €) · ${taxTxt}</div>`;
+          if (ev.item) {
+            priceHtml += `<div><strong>${esc(ev.verdict_label)}</strong></div>`;
+          }
+        }
+
+        let matchHtml = "";
+        if (d.wishlist_match) {
+          const w = d.wishlist_match;
+          matchHtml += `<div style="margin-top:0.3rem; color:var(--accent);">Wishlist: #${w.id} ${esc(w.name)} (Máx ${fmtJpy(w.max_price_jpy)})</div>`;
+        }
+        if (d.friend_match) {
+          const f = d.friend_match;
+          const fMax = f.max_price_jpy ? ` (Máx ${fmtJpy(f.max_price_jpy)})` : "";
+          matchHtml += `<div style="margin-top:0.3rem; color:var(--yellow);">Encargo de <strong>${esc(f.friend_name)}</strong>: #${f.id} ${esc(f.item_name)}${fMax}</div>`;
+        }
+
+        let actionBtns = "";
+        if (!d.wishlist_match) {
+          actionBtns += `<button type="button" class="btn-sm btn-outline" data-cat="${encodeURIComponent(d.category)}" data-cond="${encodeURIComponent(d.condition)}" data-name="${encodeURIComponent(d.name)}" data-price="${d.price_jpy || 5000}" onclick="quickAddFromPhoto(this)">+ Añadir a Wishlist</button> `;
+        } else if (!d.wishlist_match.purchased) {
+          actionBtns += `<button type="button" class="btn-sm btn-green" onclick="buyItem(${d.wishlist_match.id}, ${d.price_jpy || d.wishlist_match.max_price_jpy})">Marcar comprado</button> `;
+        }
+        if (d.friend_match && !d.friend_match.purchased) {
+          actionBtns += `<button type="button" class="btn-sm btn-green" onclick="buyFriendRequest(${d.friend_match.id}, ${d.price_jpy || d.friend_match.max_price_jpy || 0})">Comprado para ${esc(d.friend_match.friend_name)}</button>`;
+        }
+
+        const urls = d.market_urls || {};
+        box.innerHTML = `
+          <div><strong>${esc(d.name)}</strong> <span class="muted">[${esc(d.category)} | ${esc(d.condition)}]</span></div>
+          ${d.details ? `<div class="muted" style="margin-top:0.2rem;">${esc(d.details)}</div>` : ""}
+          ${priceHtml}
+          ${matchHtml}
+          <div class="muted" style="margin-top:0.4rem;">
+            Comparar:
+            <a target="_blank" href="${urls.jpfans}">JPFans</a> ·
+            <a target="_blank" href="${urls.mandarake}">Mandarake</a> ·
+            <a target="_blank" href="${urls.surugaya}">Suruga-ya</a> ·
+            <a target="_blank" href="${urls.mercari}">Mercari</a>
+          </div>
+          ${actionBtns ? `<div style="margin-top:0.5rem; display:flex; gap:0.4rem; flex-wrap:wrap;">${actionBtns}</div>` : ""}
+        `;
+      } catch (err) {
+        box.innerHTML = `<span style="color:var(--red);">Error de conexión al analizar la imagen.</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function quickAddFromPhoto(btn) {
+      const category = decodeURIComponent(btn.dataset.cat);
+      const condition = decodeURIComponent(btn.dataset.cond);
+      const name = decodeURIComponent(btn.dataset.name);
+      const suggested = Number(btn.dataset.price) || 5000;
+      const maxVal = await openPromptModal("Añadir a Wishlist", `Precio máximo en yenes (JPY) para ${name}:`, suggested);
+      if (!maxVal || isNaN(maxVal) || Number(maxVal) <= 0) return;
+      const res = await apiFetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category,
+          condition: ["CIB", "Suelto", "Junk"].includes(condition) ? condition : "Cualquiera",
+          name,
+          max_price_jpy: Number(maxVal),
+          notify_bot: true
+        })
+      });
+      if (res && res.ok) {
+        showToast("Añadido a la wishlist desde foto", "success");
         await loadDashboard();
       }
     }
