@@ -533,6 +533,7 @@ async def api_identify_photo(
         "details": prod_details,
         "price_jpy": price_jpy,
         "estimated_market": estimated_market,
+        "sources": result.get("sources") or [],
         "evaluation": evaluation,
         "wishlist_match": wishlist_match,
         "friend_match": friend_match,

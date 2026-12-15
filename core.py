@@ -870,8 +870,10 @@ def fuzzy_find_friend_request(query: str, include_purchased: bool = False) -> Op
     return dict(best_row) if best_row is not None and best_score >= 0.45 else None
 
 
-async def _call_gemini_json(parts: list[dict[str, Any]], temperature: float = 0.2) -> dict[str, Any]:
-    """Llama a Gemini REST API con cabecera x-goog-api-key y fallback automático de modelos."""
+async def _call_gemini_json(
+    parts: list[dict[str, Any]], temperature: float = 0.2, use_search: bool = False
+) -> dict[str, Any]:
+    """Llama a Gemini REST API con cabecera x-goog-api-key, fallback de modelos y Search Grounding opcional."""
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY no configurada")
 
@@ -879,13 +881,48 @@ async def _call_gemini_json(parts: list[dict[str, Any]], temperature: float = 0.
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY,
     }
-    body = {
-        "contents": [{"parts": parts}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": temperature,
-        },
-    }
+
+    def _build_body(with_search: bool) -> dict[str, Any]:
+        gen_cfg: dict[str, Any] = {"temperature": temperature}
+        if not with_search:
+            gen_cfg["responseMimeType"] = "application/json"
+        b: dict[str, Any] = {
+            "contents": [{"parts": parts}],
+            "generationConfig": gen_cfg,
+        }
+        if with_search:
+            b["tools"] = [{"google_search": {}}]
+        return b
+
+    def _extract_sources(payload: dict[str, Any]) -> list[dict[str, str]]:
+        sources: list[dict[str, str]] = []
+        seen: set[str] = set()
+        try:
+            gm = payload["candidates"][0].get("groundingMetadata") or {}
+            for chunk in gm.get("groundingChunks") or []:
+                web = chunk.get("web") or {}
+                uri = str(web.get("uri") or "").strip()
+                title = str(web.get("title") or uri).strip()
+                if uri and uri not in seen:
+                    seen.add(uri)
+                    sources.append({"title": title, "url": uri})
+                    if len(sources) >= 5:
+                        break
+        except Exception:
+            pass
+        return sources
+
+    def _parse_json_text(raw_text: str) -> dict[str, Any]:
+        text = raw_text.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            m = re.search(r"\{.*\}", text, re.DOTALL)
+            if m:
+                return json.loads(m.group(0))
+            raise
 
     async def _discover_models(client: httpx.AsyncClient) -> list[str]:
         excluded = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image-generation")
@@ -929,7 +966,10 @@ async def _call_gemini_json(parts: list[dict[str, Any]], temperature: float = 0.
             idx += 1
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
-                resp = await client.post(url, headers=headers, json=body)
+                resp = await client.post(url, headers=headers, json=_build_body(use_search))
+                if use_search and resp.status_code == 400:
+                    # Respaldo si este modelo concreto no soporta google_search
+                    resp = await client.post(url, headers=headers, json=_build_body(False))
             except httpx.TimeoutException:
                 last_err = f"Timeout (>20s) esperando respuesta de {model}"
                 continue
@@ -949,12 +989,12 @@ async def _call_gemini_json(parts: list[dict[str, Any]], temperature: float = 0.
                 raise RuntimeError(f"Error Gemini ({resp.status_code}) en {model}: {resp.text[:240]}")
 
             payload = resp.json()
-            text = payload["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if text.startswith("```"):
-                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
-            parsed = json.loads(text)
+            parts_out = payload["candidates"][0]["content"].get("parts") or []
+            text = "\n".join(str(p.get("text", "")) for p in parts_out if "text" in p).strip()
+            parsed = _parse_json_text(text)
             if isinstance(parsed, dict):
                 parsed["model_used"] = model
+                parsed["sources"] = _extract_sources(payload)
             return parsed
 
     raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
@@ -993,7 +1033,7 @@ async def identify_product_from_image(
         {"text": prompt},
         {"inline_data": {"mime_type": mime_type, "data": b64_data}},
     ]
-    return await _call_gemini_json(parts, temperature=0.2)
+    return await _call_gemini_json(parts, temperature=0.2, use_search=True)
 
 
 async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:

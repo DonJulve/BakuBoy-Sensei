@@ -2309,10 +2309,17 @@
           } else if (em.max_jpy) {
             rangeTxt = `hasta <strong>${fmtJpy(em.max_jpy)}</strong> (~${em.max_eur.toFixed(2)} €)`;
           }
+          const srcList = d.sources || [];
+          const srcHtml = srcList.length
+            ? `<div class="muted" style="font-size:0.78rem; margin-top:0.35rem; border-top:1px solid var(--border); padding-top:0.3rem;">
+                 Fuentes consultadas: ${srcList.map(s => `<a target="_blank" href="${esc(s.url)}">${esc(s.title)}</a>`).join(" · ")}
+               </div>`
+            : `<div class="muted" style="font-size:0.76rem; margin-top:0.25rem;">Fuente: estimación interna del modelo (sin enlaces web devueltos).</div>`;
           estMarketHtml = `
             <div style="margin-top:0.35rem; padding:0.4rem 0.55rem; background:rgba(56,189,248,0.08); border-radius:6px; border:1px solid var(--border); font-size:0.84rem;">
               Precio medio orientativo online (JP): ${rangeTxt || "ver nota"}
               ${em.note ? `<div class="muted" style="font-size:0.8rem; margin-top:0.15rem;">${esc(em.note)}</div>` : ""}
+              ${srcHtml}
             </div>`;
         }
 

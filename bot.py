@@ -1494,6 +1494,10 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             lines.append(f"• Precio medio online (JP): desde *{format_jpy(int(est_min))}* (~{int(est_min) * fx_rate:.2f} €)")
         if est_note:
             lines.append(f"  _{md_escape(est_note)}_")
+    sources = result.get("sources") or []
+    if sources:
+        src_links = " · ".join(f"[{md_escape(s['title'])}]({s['url']})" for s in sources[:4])
+        lines.append(f"• *Fuentes consultadas:* {src_links}")
 
     buttons = []
     if price_jpy and price_jpy > 0:
