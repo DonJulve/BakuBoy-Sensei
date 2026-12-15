@@ -26,6 +26,7 @@ load_dotenv()
 logger = logging.getLogger("japan-hunter-core")
 
 JST = ZoneInfo(os.getenv("TZ", "Asia/Tokyo"))
+PT = ZoneInfo("America/Los_Angeles")  # Zona horaria de reset diario de cuota en Google AI Studio
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_USER_ID = int(os.getenv("ALLOWED_USER_ID", "0"))
@@ -38,6 +39,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "hunter.db")))
 RECEIPTS_DIR = Path(os.getenv("RECEIPTS_DIR", str(DATA_DIR / "receipts")))
+PRODUCTS_DIR = Path(os.getenv("PRODUCTS_DIR", str(DATA_DIR / "products")))
 STORES_PATH = Path(os.getenv("STORES_PATH", str(BASE_DIR / "stores.json")))
 ITINERARY_PATH = Path(os.getenv("ITINERARY_PATH", str(BASE_DIR / "itinerary.json")))
 
@@ -69,6 +71,7 @@ def get_db_connection() -> sqlite3.Connection:
 def init_db() -> None:
     """Inicializa tablas y aplica migraciones ligeras si son necesarias."""
     RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
+    PRODUCTS_DIR.mkdir(parents=True, exist_ok=True)
     with get_db_connection() as conn:
         conn.execute(
             """
@@ -116,6 +119,8 @@ def init_db() -> None:
             )
         if "receipt_id" not in cols:
             conn.execute("ALTER TABLE wishlist ADD COLUMN receipt_id INTEGER")
+        if "photo_filename" not in cols:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN photo_filename TEXT")
 
         conn.execute(
             """
@@ -179,6 +184,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE friend_requests ADD COLUMN tax_free INTEGER NOT NULL DEFAULT 0")
         if "receipt_id" not in fcols:
             conn.execute("ALTER TABLE friend_requests ADD COLUMN receipt_id INTEGER")
+        if "photo_filename" not in fcols:
+            conn.execute("ALTER TABLE friend_requests ADD COLUMN photo_filename TEXT")
         conn.commit()
         conn.commit()
     logger.info("Base de datos SQLite lista en %s", DB_PATH)
@@ -965,6 +972,149 @@ def fuzzy_find_friend_request(query: str, include_purchased: bool = False) -> Op
     return dict(best_row) if best_row is not None and best_score >= 0.45 else None
 
 
+def _pt_today_str() -> str:
+    return datetime.now(PT).date().isoformat()
+
+
+def _next_daily_reset_iso() -> tuple[str, str]:
+    """Devuelve (iso_utc, etiqueta_jst) del próximo reset diario (00:00 PT = 17:00 JST)."""
+    now_pt = datetime.now(PT)
+    next_pt = (now_pt + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    next_jst = next_pt.astimezone(JST)
+    return next_jst.isoformat(), next_jst.strftime("%H:%M JST")
+
+
+def _save_ai_status(data: dict[str, Any]) -> None:
+    try:
+        with get_db_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value)
+                VALUES ('ai_status', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (json.dumps(data, ensure_ascii=False),),
+            )
+            conn.commit()
+    except Exception as exc:
+        logger.debug("No se pudo guardar ai_status: %s", exc)
+
+
+def get_ai_status() -> dict[str, Any]:
+    """Devuelve el estado actual de Gemini, llamadas de hoy (según día PT) y ventana de reset."""
+    if not GEMINI_API_KEY:
+        return {
+            "state": "unconfigured",
+            "label": "IA: Sin clave",
+            "detail": "Añade GEMINI_API_KEY en .env",
+            "calls_today": 0,
+            "model": "",
+            "retry_after": None,
+        }
+
+    pt_day = _pt_today_str()
+    stored: dict[str, Any] = {}
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'ai_status'").fetchone()
+            if row:
+                stored = json.loads(row["value"])
+    except Exception:
+        stored = {}
+
+    if stored.get("pt_day") != pt_day:
+        stored = {
+            "pt_day": pt_day,
+            "state": "ok",
+            "calls_today": 0,
+            "model": stored.get("model", ""),
+            "retry_after": None,
+            "detail": "Lista para usar",
+        }
+
+    state = stored.get("state", "ok")
+    calls = int(stored.get("calls_today", 0))
+    retry_after = stored.get("retry_after")
+    detail = stored.get("detail", "Lista para usar")
+
+    if state in ("rate_limited", "unavailable") and retry_after:
+        try:
+            reset_dt = datetime.fromisoformat(retry_after)
+            now_jst = datetime.now(JST)
+            if now_jst >= reset_dt:
+                state = "ok"
+                retry_after = None
+                detail = "Cuota restablecida"
+            else:
+                secs = int((reset_dt - now_jst).total_seconds())
+                if secs <= 120:
+                    detail = f"Reintentar en ~{max(secs, 1)}s"
+                else:
+                    detail = f"Reset aprox. {reset_dt.astimezone(JST).strftime('%H:%M JST')}"
+        except Exception:
+            pass
+
+    if state == "ok":
+        label = f"IA: OK ({calls} hoy)"
+    elif state == "rate_limited":
+        label = f"IA: 429 ({detail})"
+    else:
+        label = f"IA: 503 ({detail})"
+
+    return {
+        "state": state,
+        "label": label,
+        "detail": detail,
+        "calls_today": calls,
+        "model": stored.get("model", ""),
+        "retry_after": retry_after,
+    }
+
+
+def _record_ai_event(
+    state: str, model: str = "", error_text: str = "", increment_calls: bool = False
+) -> None:
+    """Actualiza el indicador de estado IA en SQLite tras cada petición a Gemini."""
+    pt_day = _pt_today_str()
+    current = get_ai_status()
+    calls = current.get("calls_today", 0)
+    if increment_calls:
+        calls += 1
+
+    retry_after = None
+    detail = "Lista para usar"
+    if state == "rate_limited":
+        m_sec = re.search(r"retry in\s+(\d+(?:\.\d+)?)s|\"retryDelay\"\s*:\s*\"(\d+)s\"", error_text, re.IGNORECASE)
+        if m_sec:
+            secs = int(float(m_sec.group(1) or m_sec.group(2)))
+            retry_dt = datetime.now(JST) + timedelta(seconds=max(secs, 10))
+            retry_after = retry_dt.isoformat()
+            detail = f"Reintentar en ~{secs}s"
+        elif "day" in error_text.lower() or "daily" in error_text.lower() or "quota" in error_text.lower():
+            retry_after, jst_str = _next_daily_reset_iso()
+            detail = f"Reset diario {jst_str}"
+        else:
+            retry_dt = datetime.now(JST) + timedelta(seconds=60)
+            retry_after = retry_dt.isoformat()
+            detail = "Reintentar en ~60s"
+    elif state == "unavailable":
+        retry_dt = datetime.now(JST) + timedelta(seconds=45)
+        retry_after = retry_dt.isoformat()
+        detail = "Saturada temporalmente"
+
+    _save_ai_status(
+        {
+            "pt_day": pt_day,
+            "state": state,
+            "calls_today": calls,
+            "model": model or current.get("model", ""),
+            "retry_after": retry_after,
+            "detail": detail,
+            "updated_at": datetime.now(JST).isoformat(),
+        }
+    )
+
+
 async def _call_gemini_json(
     parts: list[dict[str, Any]], temperature: float = 0.2, use_search: bool = False
 ) -> dict[str, Any]:
@@ -1093,9 +1243,15 @@ async def _call_gemini_json(
             if isinstance(parsed, dict):
                 parsed["model_used"] = model
                 parsed["sources"] = _extract_sources(payload)
+            _record_ai_event("ok", model=model, increment_calls=True)
             return parsed
 
-    raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
+    err_str = last_err or "No se encontró ningún modelo Gemini disponible en este momento."
+    if ": 429 " in err_str:
+        _record_ai_event("rate_limited", error_text=err_str)
+    elif ": 503 " in err_str:
+        _record_ai_event("unavailable", error_text=err_str)
+    raise RuntimeError(err_str)
 
 
 async def _call_ai_json(

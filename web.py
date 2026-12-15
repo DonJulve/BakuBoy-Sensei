@@ -24,6 +24,7 @@ from core import (
     GEMINI_API_KEY,
     ITINERARY_PATH,
     JST,
+    PRODUCTS_DIR,
     RECEIPTS_DIR,
     STORES_PATH,
     TAX_FREE_MIN_JPY,
@@ -39,6 +40,7 @@ from core import (
     format_jpy,
     fuzzy_find_friend_request,
     fuzzy_find_wishlist_item,
+    get_ai_status,
     get_budget_summary,
     get_db_connection,
     get_friends_summary,
@@ -234,6 +236,7 @@ async def api_dashboard():
         "tax_free_summary": build_tax_free_summary(rate),
         "friend_requests": friend_requests,
         "friends_summary": get_friends_summary(),
+        "ai_status": get_ai_status(),
     }
 
 
@@ -767,6 +770,7 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                 (fi.id, f"Amigo: {frow['friend_name']}", frow["item_name"], fi.paid_price_jpy, paid_eur)
             )
 
+        extra_ids: list[int] = []
         for ex in payload.extra_items:
             cond = VALID_CONDITIONS.get(ex.condition.lower(), "Cualquiera")
             paid_eur = round(ex.paid_price_jpy * rate, 2)
@@ -793,6 +797,7 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
                     receipt_id,
                 ),
             )
+            extra_ids.append(cur.lastrowid)
             recorded.append((cur.lastrowid, ex.category.strip(), ex.name.strip(), ex.paid_price_jpy, paid_eur))
 
         if not recorded:
@@ -839,7 +844,89 @@ async def api_batch_purchase(payload: BatchPurchasePayload):
             lines.append(f"*{warning}*")
         await notify_telegram("\n".join(lines))
 
-    return {"ok": True, "count": len(recorded), "receipt_id": receipt_id}
+    return {"ok": True, "count": len(recorded), "receipt_id": receipt_id, "extra_ids": extra_ids}
+
+
+def _save_product_photo_bytes(prefix: str, item_id: int, raw: bytes) -> str:
+    if not raw or len(raw) < 16:
+        raise HTTPException(status_code=400, detail="Imagen vacía o inválida.")
+    PRODUCTS_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(JST).strftime("%Y%m%d_%H%M%S")
+    filename = f"{prefix}_{item_id}_{stamp}.jpg"
+    (PRODUCTS_DIR / filename).write_bytes(raw)
+    return filename
+
+
+@app.post("/api/wishlist/{item_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_upload_wishlist_photo(item_id: int, request: Request):
+    raw = await request.body()
+    filename = _save_product_photo_bytes("item", item_id, raw)
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT photo_filename FROM wishlist WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            (PRODUCTS_DIR / filename).unlink(missing_ok=True)
+            raise HTTPException(status_code=404, detail="Artículo no encontrado")
+        old_fn = row["photo_filename"]
+        conn.execute("UPDATE wishlist SET photo_filename = ? WHERE id = ?", (filename, item_id))
+        conn.commit()
+    if old_fn and old_fn != filename:
+        (PRODUCTS_DIR / old_fn).unlink(missing_ok=True)
+    return {"ok": True, "filename": filename}
+
+
+@app.delete("/api/wishlist/{item_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_delete_wishlist_photo(item_id: int):
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT photo_filename FROM wishlist WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Artículo no encontrado")
+        old_fn = row["photo_filename"]
+        conn.execute("UPDATE wishlist SET photo_filename = NULL WHERE id = ?", (item_id,))
+        conn.commit()
+    if old_fn:
+        (PRODUCTS_DIR / old_fn).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/friends/{item_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_upload_friend_photo(item_id: int, request: Request):
+    raw = await request.body()
+    filename = _save_product_photo_bytes("friend", item_id, raw)
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT photo_filename FROM friend_requests WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            (PRODUCTS_DIR / filename).unlink(missing_ok=True)
+            raise HTTPException(status_code=404, detail="Encargo no encontrado")
+        old_fn = row["photo_filename"]
+        conn.execute("UPDATE friend_requests SET photo_filename = ? WHERE id = ?", (filename, item_id))
+        conn.commit()
+    if old_fn and old_fn != filename:
+        (PRODUCTS_DIR / old_fn).unlink(missing_ok=True)
+    return {"ok": True, "filename": filename}
+
+
+@app.delete("/api/friends/{item_id}/photo", dependencies=[Depends(verify_auth)])
+async def api_delete_friend_photo(item_id: int):
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT photo_filename FROM friend_requests WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Encargo no encontrado")
+        old_fn = row["photo_filename"]
+        conn.execute("UPDATE friend_requests SET photo_filename = NULL WHERE id = ?", (item_id,))
+        conn.commit()
+    if old_fn:
+        (PRODUCTS_DIR / old_fn).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/products/image/{filename}", dependencies=[Depends(verify_auth)])
+async def api_get_product_image(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Nombre de archivo inválido")
+    target = PRODUCTS_DIR / filename
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Foto no encontrada")
+    return FileResponse(str(target), media_type="image/jpeg")
 
 
 def _detect_image_ext(data: bytes) -> Optional[str]:

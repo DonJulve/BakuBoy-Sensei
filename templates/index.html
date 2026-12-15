@@ -624,6 +624,7 @@
         <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
           <span id="clock-badge" class="badge" style="color:var(--text);">JP --:-- · ES --:--</span>
           <span id="fx-badge" class="badge">Cargando FX...</span>
+          <a id="ai-badge" class="badge" target="_blank" href="https://aistudio.google.com/usage" title="Estado de Gemini y cuota en Google AI Studio">IA: ...</a>
         </div>
       </div>
       <div class="header-actions">
@@ -1051,6 +1052,21 @@
       document.getElementById("fx-badge").textContent =
         `1 JPY = ${fx.rate.toFixed(5)} EUR (${fx.source})`;
 
+      const ai = appData.ai_status || { state: "unconfigured", label: "IA: --", detail: "" };
+      const aiBadge = document.getElementById("ai-badge");
+      if (aiBadge) {
+        aiBadge.textContent = ai.label;
+        aiBadge.title = `${ai.detail || ""}${ai.model ? " · Último modelo: " + ai.model : ""} (Clic para ver cuota en AI Studio)`;
+        aiBadge.style.color =
+          ai.state === "ok" ? "var(--green)"
+          : ai.state === "rate_limited" ? "var(--yellow)"
+          : "var(--red)";
+        aiBadge.style.borderColor =
+          ai.state === "ok" ? "rgba(34, 197, 94, 0.45)"
+          : ai.state === "rate_limited" ? "rgba(234, 179, 8, 0.55)"
+          : "rgba(239, 68, 68, 0.55)";
+      }
+
       document.getElementById("spent-eur").textContent = `${budget.total_eur.toFixed(2)} €`;
       document.getElementById("spent-jpy").textContent = fmtJpy(budget.total_jpy);
       document.getElementById("rem-eur").textContent = `${budget.remaining_eur.toFixed(2)} €`;
@@ -1119,6 +1135,7 @@
           store_name: f.store_name,
           tax_free: f.tax_free,
           receipt_id: f.receipt_id,
+          photo_filename: f.photo_filename,
           _isFriend: true
         };
         if (f.receipt_id && receiptsMap.has(f.receipt_id)) {
@@ -1158,21 +1175,28 @@
           </tr>
         `);
         items.forEach(item => {
+          const kind = item._isFriend ? "friend" : "wishlist";
           const friendBadge = item._isFriend
             ? ` <span class="badge" style="font-size:0.72rem; padding:0.1rem 0.4rem; color:var(--yellow);">Amigo: ${esc(item.friend_name)}</span>`
             : "";
+          const thumbHtml = item.photo_filename
+            ? `<img src="/api/products/image/${encodeURIComponent(item.photo_filename)}" alt="Foto" onclick="openProductPhotoModal('${kind}', ${item.id}, '${encodeURIComponent(item.photo_filename)}', '${esc(item.name).replace(/'/g, '')}')" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border); cursor:pointer; vertical-align:middle; margin-right:0.45rem;" />`
+            : "";
+          const photoBtn = item.photo_filename
+            ? ""
+            : `<button class="btn-sm btn-outline" title="Añadir foto del producto" onclick="triggerProductPhotoUpload('${kind}', ${item.id})">+ Foto</button> `;
           const actions = item._isFriend
-            ? `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+            ? `${photoBtn}<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
                ${!item.settled ? `<button class="btn-sm btn-outline" title="Saldar deuda" onclick="settleFriendItem(${item.id})">Pagado</button>` : ""}
                <button class="btn-sm btn-outline" title="Devolver a encargos" onclick="unbuyFriendItem(${item.id})">↩</button>
                <button class="btn-sm btn-red" onclick="deleteFriendRequest(${item.id})">Borrar</button>`
-            : `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+            : `${photoBtn}<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
                <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
                <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>`;
           bRows.push(`
             <tr>
               <td>#${item.id}</td>
-              <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}</td>
+              <td><div style="display:flex; align-items:center;">${thumbHtml}<div>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}</div></div></td>
               <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
               <td style="white-space:nowrap;">${actions}</td>
             </tr>
@@ -1182,22 +1206,29 @@
 
       // 2. Compras individuales sin ticket agrupado
       ungroupedPurchased.forEach(item => {
+        const kind = item._isFriend ? "friend" : "wishlist";
         const friendBadge = item._isFriend
           ? ` <span class="badge" style="font-size:0.72rem; padding:0.1rem 0.4rem; color:var(--yellow);">Amigo: ${esc(item.friend_name)}</span>`
           : "";
+        const thumbHtml = item.photo_filename
+          ? `<img src="/api/products/image/${encodeURIComponent(item.photo_filename)}" alt="Foto" onclick="openProductPhotoModal('${kind}', ${item.id}, '${encodeURIComponent(item.photo_filename)}', '${esc(item.name).replace(/'/g, '')}')" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border); cursor:pointer; vertical-align:middle; margin-right:0.45rem;" />`
+          : "";
+        const photoBtn = item.photo_filename
+          ? ""
+          : `<button class="btn-sm btn-outline" title="Añadir foto del producto" onclick="triggerProductPhotoUpload('${kind}', ${item.id})">+ Foto</button> `;
         const actions = item._isFriend
-          ? `<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
+          ? `${photoBtn}<button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleFriendTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
              ${!item.settled ? `<button class="btn-sm btn-outline" title="Saldar deuda" onclick="settleFriendItem(${item.id})">Pagado</button>` : ""}
              <button class="btn-sm btn-outline" title="Devolver a encargos" onclick="unbuyFriendItem(${item.id})">↩</button>
              <button class="btn-sm btn-red" onclick="deleteFriendRequest(${item.id})">Borrar</button>`
-          : `<button class="btn-sm btn-outline" title="Subir foto de ticket" onclick="triggerTicketUpload('item', ${item.id})">Ticket</button>
+          : `${photoBtn}<button class="btn-sm btn-outline" title="Subir foto de ticket" onclick="triggerTicketUpload('item', ${item.id})">Ticket</button>
              <button class="btn-sm ${item.tax_free ? 'btn-green' : 'btn-outline'}" title="Alternar Tax-Free" onclick="toggleItemTaxFree(${item.id}, ${item.tax_free ? 'false' : 'true'})">TF</button>
              <button class="btn-sm btn-outline" title="Devolver a wishlist" onclick="unbuyItem(${item.id})">↩</button>
              <button class="btn-sm btn-red" onclick="deleteItem(${item.id})">Borrar</button>`;
         bRows.push(`
           <tr>
             <td>#${item.id}</td>
-            <td>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</td>
+            <td><div style="display:flex; align-items:center;">${thumbHtml}<div>[${esc(item.category)}] <strong>${esc(item.name)}</strong>${friendBadge}${item.store_name ? `<div class="muted" style="font-size:0.78rem;">@ ${esc(item.store_name)}</div>` : ""}</div></div></td>
             <td>${fmtJpy(item.paid_price_jpy)} (${Number(item.paid_price_eur).toFixed(2)} €)</td>
             <td style="white-space:nowrap;">${actions}</td>
           </tr>
@@ -1598,8 +1629,9 @@
       });
       document.querySelectorAll(".batch-extra-row").forEach(row => {
         const name = row.querySelector(".bx-name").value.trim();
+        const hasPhoto = Boolean(row.querySelector(".bx-photo")?.files?.[0]);
         const price = Number(row.querySelector(".bx-price").value || 0);
-        if (name && price > 0) { total += price; count++; }
+        if ((name || hasPhoto) && price > 0) { total += price; count++; }
       });
 
       const box = document.getElementById("batch-taxfree-summary");
@@ -1640,8 +1672,9 @@
           <option value="Suelto">Suelto</option>
           <option value="Junk">Junk</option>
         </select>
-        <input class="bx-name" placeholder="Nombre del artículo" oninput="updateBatchSummary()" style="flex:1; min-width:130px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <input class="bx-name" placeholder="Nombre (opc. si subes foto)" oninput="updateBatchSummary()" style="flex:1; min-width:130px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
         <input class="bx-price" type="number" min="1" placeholder="¥" oninput="updateBatchSummary()" style="flex:0 0 85px; min-width:80px; padding:0.3rem 0.45rem; font-size:0.82rem;" />
+        <input class="bx-photo" type="file" accept="image/*" onchange="updateBatchSummary()" style="flex:1 1 180px; padding:0.2rem; font-size:0.76rem;" />
         <button type="button" class="btn-sm btn-red" onclick="this.parentElement.remove(); updateBatchSummary();">✕</button>
       `;
       document.getElementById("batch-extra-list").appendChild(row);
@@ -1672,16 +1705,20 @@
       });
 
       const extraItems = [];
+      const extraPhotoFiles = [];
       document.querySelectorAll(".batch-extra-row").forEach(row => {
-        const name = row.querySelector(".bx-name").value.trim();
+        const cat = row.querySelector(".bx-cat").value;
+        const rawName = row.querySelector(".bx-name").value.trim();
+        const photoFile = row.querySelector(".bx-photo")?.files?.[0] || null;
         const price = Number(row.querySelector(".bx-price").value || 0);
-        if (name && price > 0) {
+        if ((rawName || photoFile) && price > 0) {
           extraItems.push({
-            category: row.querySelector(".bx-cat").value,
+            category: cat,
             condition: row.querySelector(".bx-cond").value,
-            name,
+            name: rawName || `${cat} (sin nombre - ver foto)`,
             paid_price_jpy: price
           });
+          extraPhotoFiles.push(photoFile);
         }
       });
 
@@ -1708,6 +1745,19 @@
       if (btn) btn.disabled = false;
       if (!res) return;
       const d = await res.json();
+      const extraIds = d.extra_ids || [];
+      for (let i = 0; i < extraPhotoFiles.length; i++) {
+        const pf = extraPhotoFiles[i];
+        const eid = extraIds[i];
+        if (pf && eid) {
+          const resized = await resizeImageFile(pf, 900, 0.84);
+          await apiFetch(`/api/wishlist/${eid}/photo`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: resized
+          });
+        }
+      }
       const photoFile = document.getElementById("batch-photo")?.files?.[0];
       if (photoFile && d.receipt_id) {
         const upRes = await apiFetch(`/api/receipts/${d.receipt_id}/photo`, {
@@ -1748,9 +1798,13 @@
     }
 
     let _currentPhotoReceiptId = null;
+    let _currentPhotoKind = "receipt"; // "receipt" | "wishlist" | "friend"
+    let _currentPhotoTargetId = null;
 
     function openPhotoModal(receiptId, encodedFilename, title) {
+      _currentPhotoKind = "receipt";
       _currentPhotoReceiptId = receiptId;
+      _currentPhotoTargetId = receiptId;
       const url = `/api/receipts/image/${encodedFilename}`;
       document.getElementById("photo-modal-title").textContent = title || "Ticket";
       document.getElementById("photo-modal-img").src = url;
@@ -1758,33 +1812,77 @@
       document.getElementById("photo-modal-backdrop").classList.add("open");
     }
 
+    function openProductPhotoModal(kind, id, encodedFilename, title) {
+      _currentPhotoKind = kind;
+      _currentPhotoReceiptId = null;
+      _currentPhotoTargetId = id;
+      const url = `/api/products/image/${encodedFilename}`;
+      document.getElementById("photo-modal-title").textContent = title || "Foto de producto";
+      document.getElementById("photo-modal-img").src = url;
+      document.getElementById("photo-modal-dl").href = url;
+      document.getElementById("photo-modal-backdrop").classList.add("open");
+    }
+
+    function triggerProductPhotoUpload(kind, id) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const resized = await resizeImageFile(file, 900, 0.84);
+        const endpoint = kind === "friend" ? `/api/friends/${id}/photo` : `/api/wishlist/${id}/photo`;
+        const res = await apiFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: resized
+        });
+        if (!res) return;
+        showToast("Foto del producto guardada.", "success");
+        await loadDashboard();
+      };
+      input.click();
+    }
+
     function closePhotoModal() {
       _currentPhotoReceiptId = null;
+      _currentPhotoTargetId = null;
       document.getElementById("photo-modal-backdrop").classList.remove("open");
       document.getElementById("photo-modal-img").src = "";
     }
 
     function replaceCurrentPhoto() {
-      if (!_currentPhotoReceiptId) return;
-      const id = _currentPhotoReceiptId;
+      if (!_currentPhotoTargetId) return;
+      const kind = _currentPhotoKind;
+      const id = _currentPhotoTargetId;
       closePhotoModal();
-      triggerTicketUpload("receipt", id);
+      if (kind === "receipt") {
+        triggerTicketUpload("receipt", id);
+      } else {
+        triggerProductPhotoUpload(kind, id);
+      }
     }
 
     async function deleteCurrentPhoto() {
-      if (!_currentPhotoReceiptId) return;
-      const id = _currentPhotoReceiptId;
+      if (!_currentPhotoTargetId) return;
+      const kind = _currentPhotoKind;
+      const id = _currentPhotoTargetId;
       closePhotoModal();
       const ok = await openModal({
-        title: "Borrar foto del ticket",
-        desc: `¿Seguro que quieres eliminar la foto del Ticket #T${id} del servidor?`,
+        title: kind === "receipt" ? "Borrar foto del ticket" : "Borrar foto del producto",
+        desc: kind === "receipt"
+          ? `¿Seguro que quieres eliminar la foto del Ticket #T${id} del servidor?`
+          : `¿Seguro que quieres eliminar la foto del artículo #${id}?`,
         okText: "Borrar foto",
         okClass: "btn-red"
       });
       if (!ok) return;
-      const res = await apiFetch(`/api/receipts/${id}/photo`, { method: "DELETE" });
+      const endpoint = kind === "receipt"
+        ? `/api/receipts/${id}/photo`
+        : (kind === "friend" ? `/api/friends/${id}/photo` : `/api/wishlist/${id}/photo`);
+      const res = await apiFetch(endpoint, { method: "DELETE" });
       if (!res) return;
-      showToast("Foto del ticket eliminada.", "info");
+      showToast("Foto eliminada.", "info");
       await loadDashboard();
     }
 
@@ -2047,6 +2145,7 @@
         box.innerHTML = `<span style="color:var(--red);">Error de conexión con el servidor.</span>`;
       } finally {
         btn.disabled = false;
+        loadDashboard();
       }
     }
 
@@ -2549,6 +2648,7 @@
       } finally {
         _photoBusy = false;
         if (btn) btn.disabled = false;
+        loadDashboard();
       }
     }
 
