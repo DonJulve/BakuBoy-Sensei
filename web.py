@@ -24,7 +24,6 @@ from core import (
     GEMINI_API_KEY,
     ITINERARY_PATH,
     JST,
-    OLLAMA_URL,
     RECEIPTS_DIR,
     STORES_PATH,
     TAX_FREE_MIN_JPY,
@@ -458,10 +457,10 @@ async def api_identify_photo(
     files: list[UploadFile] = File(...),
     hint: str = Form(""),
 ):
-    if not GEMINI_API_KEY and not OLLAMA_URL:
+    if not GEMINI_API_KEY:
         raise HTTPException(
             status_code=400,
-            detail="Configura GEMINI_API_KEY o OLLAMA_URL en .env para activar el reconocimiento por foto.",
+            detail="Configura GEMINI_API_KEY en .env para activar el reconocimiento por foto.",
         )
 
     img_list: list[tuple[bytes, str]] = []
@@ -554,10 +553,10 @@ async def api_identify_photo(
 
 @app.post("/api/translate", dependencies=[Depends(verify_auth)])
 async def api_translate(payload: TranslatePayload):
-    if not GEMINI_API_KEY and not OLLAMA_URL:
+    if not GEMINI_API_KEY:
         raise HTTPException(
             status_code=400,
-            detail="Configura GEMINI_API_KEY o OLLAMA_URL en .env para activar el traductor.",
+            detail="Configura GEMINI_API_KEY en .env para activar el traductor.",
         )
     try:
         return await translate_es_ja(payload.text, direction=payload.direction)

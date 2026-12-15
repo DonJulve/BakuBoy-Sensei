@@ -2,10 +2,9 @@
 
 Asistente personal de viaje por Telegram + **Dashboard Web** diseñado para **caza de coleccionismo en Japón** (**Bakugan / BakuTech** y **Nintendo**) durante el viaje del **16 de diciembre de 2026 al 2 de enero de 2027**.
 
-Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante **Docker Compose**, con dos servicios principales (más un tercer servicio opcional de **IA local con Ollama**) sobre la misma base de datos **SQLite (modo WAL)**:
+Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante **Docker Compose**, con dos servicios coordinados sobre la misma base de datos **SQLite (modo WAL)**:
 1. `bakuboy-sensei-bot`: Bot de Telegram en **long polling** + planificador `APScheduler` en `Asia/Tokyo` (con registro automático de comandos en el menú `/`).
 2. `bakuboy-sensei-web`: Dashboard Web en **FastAPI** (`http://<IP-RPi>:8080`) sincronizado con el bot y capaz de enviarle notificaciones.
-3. `ollama` *(opcional, perfil `local-ai`)*: Motor de IA local para reconocimiento de fotos y traductor sin depender de cuotas externas.
 
 ---
 
@@ -45,11 +44,6 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
    - **Reloj dual `JP / ES`** en la cabecera, botones para enviar itinerario/balance al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
    - Diseño **totalmente responsive para móvil**, modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
 
-6. **IA Híbrida (Gemini Vision + Respaldo Local con Ollama)**
-   - Configurable mediante `AI_PROVIDER` (`auto`, `gemini` o `ollama`).
-   - En modo `auto`, utiliza la API gratuita de **Gemini** (con autodescubrimiento de modelos y Google Search Grounding) y, si se agota la cuota (`429`) o falla el servicio (`503`), hace **fallback automático a Ollama local**.
-   - En modo `ollama`, funciona **100% en local** sin cuotas ni claves externas.
-
 ---
 
 ## Arquitectura y Estructura del Proyecto
@@ -62,7 +56,7 @@ BakuBoy-Sensei/
 ├── templates/
 │   └── index.html        # Interfaz web oscura responsive
 ├── Dockerfile            # Imagen python:3.12-slim (ARM64) con tzdata en Asia/Tokyo
-├── docker-compose.yml    # Servicios bot, web y perfil opcional local-ai (Ollama)
+├── docker-compose.yml    # Servicios bakuboy-sensei-bot y bakuboy-sensei-web
 ├── requirements.txt      # Dependencias Python
 ├── .env.example          # Plantilla de variables de entorno
 ├── stores.json           # Catálogo de tiendas clave
@@ -132,37 +126,17 @@ cd BakuBoy-Sensei
 cp .env.example .env
 nano .env
 ```
-Rellena `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_ID`, `BUDGET_EUR`, `WEB_PORT` (por defecto `8080`) y opcionalmente `WEB_PASSWORD`.
-
-Para activar el **reconocimiento por foto y el traductor IA**, configura al menos una de estas opciones en `.env`:
-- **Opción A — Gemini API (gratis en [Google AI Studio](https://aistudio.google.com/apikey)):**
-  ```env
-  AI_PROVIDER=auto
-  GEMINI_API_KEY=AQ...tu_clave...
-  GEMINI_MODEL=gemini-2.5-flash
-  ```
-- **Opción B — IA Local con Ollama (sin cuotas ni dependencias externas):**
-  ```env
-  AI_PROVIDER=ollama        # o 'auto' para usarlo como respaldo de Gemini
-  OLLAMA_URL=http://ollama:11434
-  OLLAMA_VISION_MODEL=qwen2.5vl:3b
-  OLLAMA_TEXT_MODEL=qwen2.5:3b
-  ```
-  *(Si ejecutas Ollama en otro PC de tu red en lugar de en la Raspberry Pi, pon `OLLAMA_URL=http://<IP-DEL-PC>:11434`).*
+Rellena `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_ID`, `BUDGET_EUR`, `WEB_PORT` (por defecto `8080`), opcionalmente `WEB_PASSWORD` y `GEMINI_API_KEY` (gratis en [Google AI Studio](https://aistudio.google.com/apikey)) para activar el reconocimiento por foto y el traductor IA.
 
 ### 4. Construir y levantar los servicios (script automático)
-Puedes usar el script incluido `deploy.sh`, que comprueba `.env`, actualiza desde Git, levanta los contenedores y (si configuraste `OLLAMA_URL=http://ollama:11434` o pasas `--local-ai`) descarga automáticamente los modelos de Ollama:
+Puedes usar el script incluido `deploy.sh`, que comprueba `.env`, actualiza desde Git y levanta Bot + Web:
 
 ```bash
 chmod +x deploy.sh
 ./deploy.sh
 ```
 
-Opciones útiles del script:
-- `./deploy.sh --local-ai`: fuerza el despliegue con Ollama local en Docker.
-- `./deploy.sh --no-pull`: despliega sin hacer `git pull`.
-
-*(También puedes levantarlo manualmente con `docker compose up -d --build` o `docker compose --profile local-ai up -d --build`).*
+*(Opciones: `./deploy.sh --no-pull` para desplegar sin hacer `git pull`, o manualmente con `docker compose up -d --build`).*
 
 ### 5. Verificar funcionamiento
 ```bash
