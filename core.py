@@ -1293,7 +1293,7 @@ async def _call_ollama_json(
         },
     }
 
-    async with httpx.AsyncClient(timeout=180.0) as client:
+    async with httpx.AsyncClient(timeout=None) as client:
         resp = await client.post(f"{OLLAMA_URL}/api/chat", json=body)
         if resp.status_code >= 400:
             raise RuntimeError(f"Error Ollama ({resp.status_code}) con {model}: {resp.text[:220]}")

@@ -2501,7 +2501,58 @@
       const localPreviewUrls = picked.map(f => URL.createObjectURL(f));
       if (btn) btn.disabled = true;
       box.style.display = "block";
-      box.innerHTML = `<span class="muted">Optimizando y analizando ${picked.length} foto(s)...</span>`;
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; font-size:0.84rem;">
+          <span id="photo-prog-label">Optimizando ${picked.length} foto(s)...</span>
+          <span id="photo-prog-time" class="muted">0:00</span>
+        </div>
+        <div class="progress-bar" style="margin:0.45rem 0 0.25rem; height:8px;">
+          <div id="photo-prog-fill" class="progress-fill" style="width:6%; background:var(--accent);"></div>
+        </div>
+        <div id="photo-prog-sub" class="muted" style="font-size:0.76rem;">Sin límite de tiempo si entra Ollama local.</div>
+      `;
+
+      const startTs = Date.now();
+      let lastRealLogTs = 0;
+      const progTimer = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startTs) / 1000);
+        const mins = Math.floor(elapsed / 60);
+        const secs = String(elapsed % 60).padStart(2, "0");
+        const timeEl = document.getElementById("photo-prog-time");
+        const labelEl = document.getElementById("photo-prog-label");
+        const fillEl = document.getElementById("photo-prog-fill");
+        const subEl = document.getElementById("photo-prog-sub");
+        if (!timeEl || !labelEl || !fillEl) return;
+
+        timeEl.textContent = `${mins}:${secs}`;
+        // Si no han llegado eventos reales de log de Ollama recientemente, mostrar estado Gemini
+        if (Date.now() - lastRealLogTs > 5000) {
+          if (elapsed < 12) {
+            fillEl.style.width = `${10 + Math.round((elapsed / 12) * 25)}%`;
+            labelEl.textContent = "Consultando Gemini Vision...";
+            if (subEl) subEl.textContent = "En Gemini suele tardar 2-6 segundos.";
+          } else {
+            labelEl.textContent = "Esperando respuesta del servidor IA...";
+          }
+        }
+      }, 500);
+
+      const logPollTimer = setInterval(async () => {
+        try {
+          const pr = await fetch("/api/ai-progress");
+          if (!pr.ok) return;
+          const pd = await pr.json();
+          if (pd.active && pd.pct !== null && pd.stage) {
+            lastRealLogTs = Date.now();
+            const labelEl = document.getElementById("photo-prog-label");
+            const fillEl = document.getElementById("photo-prog-fill");
+            const subEl = document.getElementById("photo-prog-sub");
+            if (labelEl) labelEl.textContent = `${pd.stage} (${pd.pct}%)`;
+            if (fillEl) fillEl.style.width = `${pd.pct}%`;
+            if (subEl) subEl.textContent = "Progreso real leído del log de Ollama.";
+          }
+        } catch {}
+      }, 1500);
 
       const formData = new FormData();
       if (picked.length > 1) {
@@ -2646,6 +2697,8 @@
       } catch (err) {
         box.innerHTML = `<span style="color:var(--red);">Error de conexión al analizar la imagen.</span>`;
       } finally {
+        clearInterval(progTimer);
+        clearInterval(logPollTimer);
         _photoBusy = false;
         if (btn) btn.disabled = false;
         loadDashboard();

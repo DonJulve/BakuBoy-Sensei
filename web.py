@@ -4,6 +4,7 @@ Web Dashboard para BakuBoy-Sensei (FastAPI + Uvicorn).
 Comparte SQLite (WAL) con bot.py y envía notificaciones al bot de Telegram.
 """
 
+import re
 import secrets
 import sqlite3
 import tempfile
@@ -20,6 +21,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from core import (
+    DATA_DIR,
     DB_PATH,
     GEMINI_API_KEY,
     ITINERARY_PATH,
@@ -567,6 +569,81 @@ async def api_translate(payload: TranslatePayload):
     except Exception as exc:
         err_msg = str(exc) or type(exc).__name__
         raise HTTPException(status_code=502, detail=f"Error en traductor: {err_msg}")
+
+
+@app.get("/api/ai-progress", dependencies=[Depends(verify_auth)])
+async def api_ai_progress():
+    """Lee las últimas líneas del log real de Ollama para reportar el progreso exacto."""
+    log_path = DATA_DIR / "ollama_logs" / "ollama.log"
+    if not log_path.exists():
+        return {"active": False, "pct": None, "stage": None, "source": "none"}
+
+    try:
+        mtime = log_path.stat().st_mtime
+        age = datetime.now().timestamp() - mtime
+        if age > 240:
+            return {"active": False, "pct": None, "stage": None, "source": "stale"}
+
+        size = log_path.stat().st_size
+        with log_path.open("rb") as f:
+            if size > 12000:
+                f.seek(size - 12000)
+            tail = f.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return {"active": False, "pct": None, "stage": None, "source": "error"}
+
+    # Cortar desde el último inicio de petición / tarea para no leer tareas viejas
+    lines = tail.splitlines()[-60:]
+    pct = 15
+    stage = "Ollama procesando..."
+    active = False
+
+    for line in lines:
+        if 'POST     "/api/chat"' in line or "srv          stop: cancel task" in line:
+            active = False
+            pct = 100
+            stage = "Finalizando respuesta..."
+            continue
+
+        if "loading model tensors" in line or "loading model via llama-server" in line:
+            active = True
+            pct = 20
+            stage = "Ollama: cargando modelo en RAM..."
+        elif "warming up the model" in line or "get_dummy_batch: warmup" in line:
+            active = True
+            pct = 32
+            stage = "Ollama: calentando motor de visión..."
+        elif "llama-server started in" in line:
+            active = True
+            pct = 40
+            stage = "Ollama: modelo cargado, iniciando imagen..."
+        elif "encoding mtmd batch" in line:
+            active = True
+            pct = max(pct, 45)
+            stage = "Ollama: codificando imagen..."
+
+        m_dec = re.search(r"decoding image batch\s+(\d+)/(\d+)", line)
+        if m_dec:
+            active = True
+            cur, tot = int(m_dec.group(1)), max(int(m_dec.group(2)), 1)
+            pct = 45 + int(((cur - 0.5) / tot) * 42)
+            stage = f"Ollama: decodificando imagen (bloque {cur}/{tot})..."
+
+        m_done = re.search(r"image decoded \(batch\s+(\d+)/(\d+)\)", line)
+        if m_done:
+            active = True
+            cur, tot = int(m_done.group(1)), max(int(m_done.group(2)), 1)
+            pct = 45 + int((cur / tot) * 42)
+            stage = f"Ollama: bloque {cur}/{tot} decodificado..."
+
+        m_prog = re.search(r"prompt processing.*progress\s*=\s*([0-9.]+)", line)
+        if m_prog:
+            active = True
+            p_val = min(1.0, max(0.0, float(m_prog.group(1))))
+            pct = max(pct, 45 + int(p_val * 45))
+            stage = f"Ollama: procesando prompt ({int(p_val * 100)}%)..."
+
+    return {"active": active, "pct": pct if active else None, "stage": stage if active else None, "source": "ollama_log"}
 
 
 @app.post("/api/budget", dependencies=[Depends(verify_auth)])

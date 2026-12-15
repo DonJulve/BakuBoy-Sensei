@@ -45,8 +45,10 @@ services:
     container_name: bakuboy-ollama
     profiles: ["local-ai"]
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /ollama_logs && exec /bin/ollama serve 2>&1 | tee /ollama_logs/ollama.log"]
     volumes:
       - ${OLLAMA_DATA_DIR:-./ollama_data}:/root/.ollama
+      - ./data/ollama_logs:/ollama_logs
     ports:
       - "11434:11434"
     logging:
