@@ -1121,7 +1121,11 @@ async def _call_ollama_json(
         "messages": [msg],
         "format": "json",
         "stream": False,
-        "options": {"temperature": temperature},
+        "options": {
+            "temperature": temperature,
+            "num_ctx": 2048,
+            "num_predict": 350,
+        },
     }
 
     async with httpx.AsyncClient(timeout=120.0) as client:
