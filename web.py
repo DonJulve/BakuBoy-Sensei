@@ -455,7 +455,7 @@ async def api_evaluate(payload: EvaluatePayload):
 
 @app.post("/api/identify-photo", dependencies=[Depends(verify_auth)])
 async def api_identify_photo(
-    file: UploadFile = File(...),
+    files: list[UploadFile] = File(...),
     hint: str = Form(""),
 ):
     if not GEMINI_API_KEY and not OLLAMA_URL:
@@ -464,16 +464,20 @@ async def api_identify_photo(
             detail="Configura GEMINI_API_KEY o OLLAMA_URL en .env para activar el reconocimiento por foto.",
         )
 
-    img_bytes = await file.read()
-    if not img_bytes:
-        raise HTTPException(status_code=400, detail="La imagen está vacía.")
+    img_list: list[tuple[bytes, str]] = []
+    for f in files[:4]:
+        data = await f.read()
+        if data:
+            img_list.append((data, f.content_type or "image/jpeg"))
 
-    mime_type = file.content_type or "image/jpeg"
+    if not img_list:
+        raise HTTPException(status_code=400, detail="No se recibió ninguna imagen válida.")
+
     try:
-        result = await identify_product_from_image(img_bytes, mime_type, user_hint=hint.strip())
+        result = await identify_product_from_image(images=img_list, user_hint=hint.strip())
     except Exception as exc:
         err_msg = str(exc) or type(exc).__name__
-        raise HTTPException(status_code=502, detail=f"Error analizando imagen con Gemini: {err_msg}")
+        raise HTTPException(status_code=502, detail=f"Error analizando imagen con IA: {err_msg}")
 
     prod_name = str(result.get("name") or "Artículo desconocido").strip()
     prod_cat = str(result.get("category") or "Otros").strip()

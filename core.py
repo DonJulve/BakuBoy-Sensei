@@ -1055,15 +1055,15 @@ async def _call_gemini_json(
             return []
 
     candidates = [GEMINI_MODEL] if GEMINI_MODEL else []
-    for fallback in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"):
+    for fallback in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
         if fallback not in candidates:
             candidates.append(fallback)
 
     last_err = None
     discovered_checked = False
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=12.0) as client:
         idx = 0
-        while idx < len(candidates) and idx < 8:
+        while idx < len(candidates) and idx < 4:
             model = candidates[idx]
             idx += 1
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -1103,16 +1103,18 @@ async def _call_gemini_json(
 
 
 async def _call_ollama_json(
-    prompt: str, image_bytes: Optional[bytes] = None, temperature: float = 0.2
+    prompt: str,
+    images: Optional[list[tuple[bytes, str]]] = None,
+    temperature: float = 0.2,
 ) -> dict[str, Any]:
-    """Llama a una instancia local de Ollama (/api/chat) en formato JSON."""
+    """Llama a una instancia local de Ollama (/api/chat) en formato JSON (soporta varias imágenes)."""
     if not OLLAMA_URL:
         raise RuntimeError("OLLAMA_URL no configurada")
 
-    model = OLLAMA_VISION_MODEL if image_bytes is not None else OLLAMA_TEXT_MODEL
+    model = OLLAMA_VISION_MODEL if images else OLLAMA_TEXT_MODEL
     msg: dict[str, Any] = {"role": "user", "content": prompt}
-    if image_bytes is not None:
-        msg["images"] = [base64.b64encode(image_bytes).decode("ascii")]
+    if images:
+        msg["images"] = [base64.b64encode(img_b).decode("ascii") for img_b, _ in images]
 
     body = {
         "model": model,
@@ -1146,18 +1148,18 @@ async def _call_ollama_json(
 
 async def _call_ai_json(
     prompt: str,
-    image_bytes: Optional[bytes] = None,
-    mime_type: str = "image/jpeg",
+    images: Optional[list[tuple[bytes, str]]] = None,
     temperature: float = 0.2,
     use_search: bool = False,
 ) -> dict[str, Any]:
     """Enruta entre Gemini y Ollama local según AI_PROVIDER (auto | gemini | ollama)."""
     if AI_PROVIDER == "ollama":
-        return await _call_ollama_json(prompt, image_bytes=image_bytes, temperature=temperature)
+        return await _call_ollama_json(prompt, images=images, temperature=temperature)
 
     parts: list[dict[str, Any]] = [{"text": prompt}]
-    if image_bytes is not None:
-        parts.append({"inline_data": {"mime_type": mime_type, "data": base64.b64encode(image_bytes).decode("ascii")}})
+    if images:
+        for img_b, mime in images:
+            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(img_b).decode("ascii")}})
 
     if AI_PROVIDER == "gemini" or not OLLAMA_URL:
         return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
@@ -1169,20 +1171,37 @@ async def _call_ai_json(
         except Exception as exc:
             logger.warning("Gemini falló (%s). Usando respaldo local Ollama (%s).", exc, OLLAMA_URL)
 
-    return await _call_ollama_json(prompt, image_bytes=image_bytes, temperature=temperature)
+    return await _call_ollama_json(prompt, images=images, temperature=temperature)
 
 
 async def identify_product_from_image(
-    image_bytes: bytes, mime_type: str = "image/jpeg", user_hint: str = ""
+    image_bytes: Optional[bytes] = None,
+    mime_type: str = "image/jpeg",
+    user_hint: str = "",
+    images: Optional[list[tuple[bytes, str]]] = None,
 ) -> dict[str, Any]:
     """
     Identifica un artículo de coleccionismo (Bakugan/BakuTech/Nintendo/etc.)
-    y estima su rango de precio medio en tiendas japonesas online.
+    a partir de 1 o varias fotos desde distintos ángulos y estima su precio online.
     """
+    img_list: list[tuple[bytes, str]] = list(images) if images else []
+    if image_bytes is not None and not img_list:
+        img_list = [(image_bytes, mime_type)]
+    if not img_list:
+        raise ValueError("No se proporcionó ninguna imagen")
+
+    angle_note = (
+        f"Se adjuntan {len(img_list)} fotos desde distintos ángulos del mismo artículo. "
+        "Combina los detalles de todas las vistas (alas, cuernos, atributo, marcas, trasera o caja) "
+        "para identificar con máxima precisión el modelo exacto.\n"
+        if len(img_list) > 1
+        else ""
+    )
     hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
     prompt = (
         "Eres un experto en coleccionismo japonés (Bakugan Battle Brawlers, New Vestroia, "
         "Gundalian Invaders, Mechtanium Surge, BakuTech, y consolas/juegos Nintendo).\n"
+        f"{angle_note}"
         "REGLA CRÍTICA: NUNCA inventes nombres ficticios de Bakugan ni de juegos. "
         "Si es una figura suelta sin caja ni texto y no estás 100% seguro del molde exacto, "
         "pon confidence='baja' o 'media', da tu mejor estimación real en 'name' y ofrece 2 o 3 "
@@ -1200,7 +1219,7 @@ async def identify_product_from_image(
         '- "details": explicación breve en español (atributo/color, rasgo clave o texto leído).'
         f"{hint_line}"
     )
-    return await _call_ai_json(prompt, image_bytes=image_bytes, mime_type=mime_type, temperature=0.2, use_search=True)
+    return await _call_ai_json(prompt, images=img_list, temperature=0.2, use_search=True)
 
 
 async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
