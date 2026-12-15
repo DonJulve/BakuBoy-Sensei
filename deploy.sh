@@ -10,6 +10,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Evitar timeouts de 60s en docker-compose v1 al extraer/crear imágenes grandes en Raspberry Pi
+export COMPOSE_HTTP_TIMEOUT=300
+export DOCKER_CLIENT_TIMEOUT=300
+
 DO_PULL=1
 FORCE_LOCAL_AI=0
 
