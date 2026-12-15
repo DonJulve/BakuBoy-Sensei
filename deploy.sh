@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Script de despliegue y actualización para BakuBoy-Sensei (Raspberry Pi 5 / Linux)
 # Uso:
-#   ./deploy.sh             -> actualiza desde Git y despliega Bot + Web
-#   ./deploy.sh --no-pull   -> despliega sin hacer git pull
+#   ./deploy.sh             -> despliega/actualiza (activa Ollama automáticamente si OLLAMA_URL usa http://ollama:11434)
+#   ./deploy.sh --local-ai  -> fuerza el despliegue con el contenedor local de Ollama y descarga los modelos
+#   ./deploy.sh --no-pull   -> omite git pull
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -13,12 +14,14 @@ export COMPOSE_HTTP_TIMEOUT=300
 export DOCKER_CLIENT_TIMEOUT=300
 
 DO_PULL=1
+FORCE_LOCAL_AI=0
 
 for arg in "$@"; do
   case "$arg" in
     --no-pull) DO_PULL=0 ;;
+    --local-ai) FORCE_LOCAL_AI=1 ;;
     -h|--help)
-      echo "Uso: ./deploy.sh [--no-pull]"
+      echo "Uso: ./deploy.sh [--local-ai] [--no-pull]"
       exit 0
       ;;
     *)
@@ -43,14 +46,14 @@ else
 fi
 
 if [[ "$DO_PULL" -eq 1 && -d ".git" ]]; then
-  echo "[1/3] Actualizando repositorio desde Git..."
+  echo "[1/4] Actualizando repositorio desde Git..."
   git pull --ff-only || echo "[Aviso] No se pudo hacer git pull automático; continuando con los archivos locales."
 else
-  echo "[1/3] Omitiendo git pull."
+  echo "[1/4] Omitiendo git pull."
 fi
 
 if [[ ! -f ".env" ]]; then
-  echo "[2/3] No existe .env. Creando copia desde .env.example..."
+  echo "[2/4] No existe .env. Creando copia desde .env.example..."
   cp .env.example .env
   echo "Rellena TELEGRAM_BOT_TOKEN y ALLOWED_USER_ID en .env y vuelve a ejecutar ./deploy.sh"
   exit 1
@@ -67,6 +70,9 @@ get_env() {
 BOT_TOKEN="$(get_env TELEGRAM_BOT_TOKEN)"
 USER_ID="$(get_env ALLOWED_USER_ID)"
 WEB_PORT="$(get_env WEB_PORT 8080)"
+OLLAMA_URL="$(get_env OLLAMA_URL)"
+OLLAMA_VISION_MODEL="$(get_env OLLAMA_VISION_MODEL qwen2.5vl:3b)"
+OLLAMA_TEXT_MODEL="$(get_env OLLAMA_TEXT_MODEL qwen2.5:3b)"
 
 if [[ -z "$BOT_TOKEN" || "$BOT_TOKEN" == "123456789:ABCdefGHIjklMNOpqrsTUVwxyz" ]]; then
   echo "[Error] Configura un TELEGRAM_BOT_TOKEN válido en .env antes de desplegar."
@@ -77,10 +83,30 @@ if [[ -z "$USER_ID" || "$USER_ID" == "123456789" ]]; then
   exit 1
 fi
 
-mkdir -p data/receipts
+mkdir -p data/receipts data/products
 
-echo "[3/3] Construyendo y levantando Bot + Web..."
-"${COMPOSE[@]}" up -d --build
+USE_LOCAL_AI="$FORCE_LOCAL_AI"
+if [[ "$OLLAMA_URL" == *"http://ollama:"* ]]; then
+  USE_LOCAL_AI=1
+fi
+
+if [[ "$USE_LOCAL_AI" -eq 1 ]]; then
+  echo "[3/4] Construyendo y levantando Bot + Web + Ollama local..."
+  "${COMPOSE[@]}" --profile local-ai up -d --build
+
+  echo "[4/4] Comprobando modelos en Ollama local..."
+  sleep 3
+  for model in "$OLLAMA_VISION_MODEL" "$OLLAMA_TEXT_MODEL"; do
+    if [[ -n "$model" ]]; then
+      echo "  -> Verificando modelo: $model"
+      docker exec bakuboy-ollama ollama pull "$model"
+    fi
+  done
+else
+  echo "[3/4] Construyendo y levantando Bot + Web..."
+  "${COMPOSE[@]}" up -d --build
+  echo "[4/4] Despliegue sin Ollama local completado."
+fi
 
 echo ""
 echo "Estado de los contenedores:"

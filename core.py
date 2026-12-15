@@ -34,6 +34,10 @@ BUDGET_EUR = float(os.getenv("BUDGET_EUR", "1000"))
 WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+AI_PROVIDER = os.getenv("AI_PROVIDER", "auto").strip().lower()  # auto | gemini | ollama
+OLLAMA_URL = os.getenv("OLLAMA_URL", "").strip().rstrip("/")
+OLLAMA_VISION_MODEL = os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl:3b")
+OLLAMA_TEXT_MODEL = os.getenv("OLLAMA_TEXT_MODEL", "qwen2.5:3b")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
@@ -1001,14 +1005,23 @@ def _save_ai_status(data: dict[str, Any]) -> None:
 
 
 def get_ai_status() -> dict[str, Any]:
-    """Devuelve el estado actual de Gemini, llamadas de hoy (según día PT) y ventana de reset."""
-    if not GEMINI_API_KEY:
+    """Devuelve el estado actual de Gemini/Ollama, llamadas de hoy (según día PT) y ventana de reset."""
+    if not GEMINI_API_KEY and not OLLAMA_URL:
         return {
             "state": "unconfigured",
             "label": "IA: Sin clave",
-            "detail": "Añade GEMINI_API_KEY en .env",
+            "detail": "Añade GEMINI_API_KEY o OLLAMA_URL en .env",
             "calls_today": 0,
             "model": "",
+            "retry_after": None,
+        }
+    if AI_PROVIDER == "ollama" or (not GEMINI_API_KEY and OLLAMA_URL):
+        return {
+            "state": "ok",
+            "label": "IA: Ollama local",
+            "detail": f"Local ({OLLAMA_TEXT_MODEL} / {OLLAMA_VISION_MODEL})",
+            "calls_today": 0,
+            "model": f"ollama/{OLLAMA_VISION_MODEL}",
             "retry_after": None,
         }
 
@@ -1254,18 +1267,79 @@ async def _call_gemini_json(
     raise RuntimeError(err_str)
 
 
+async def _call_ollama_json(
+    prompt: str,
+    images: Optional[list[tuple[bytes, str]]] = None,
+    temperature: float = 0.2,
+) -> dict[str, Any]:
+    """Llama a una instancia local de Ollama (/api/chat) en formato JSON."""
+    if not OLLAMA_URL:
+        raise RuntimeError("OLLAMA_URL no configurada")
+
+    model = OLLAMA_VISION_MODEL if images else OLLAMA_TEXT_MODEL
+    msg: dict[str, Any] = {"role": "user", "content": prompt}
+    if images:
+        msg["images"] = [base64.b64encode(img_b).decode("ascii") for img_b, _ in images]
+
+    body = {
+        "model": model,
+        "messages": [msg],
+        "format": "json",
+        "stream": False,
+        "options": {
+            "temperature": temperature,
+            "num_ctx": 2048,
+            "num_predict": 350,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(f"{OLLAMA_URL}/api/chat", json=body)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Error Ollama ({resp.status_code}) con {model}: {resp.text[:220]}")
+        payload = resp.json()
+
+    raw_text = str(payload.get("message", {}).get("content", "")).strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw_text, re.DOTALL)
+        if not m:
+            raise
+        parsed = json.loads(m.group(0))
+    if isinstance(parsed, dict):
+        parsed["model_used"] = f"ollama/{model}"
+        parsed.setdefault("sources", [])
+    return parsed
+
+
 async def _call_ai_json(
     prompt: str,
     images: Optional[list[tuple[bytes, str]]] = None,
     temperature: float = 0.2,
     use_search: bool = False,
 ) -> dict[str, Any]:
-    """Llama a Gemini con texto e imágenes opcionales."""
+    """Enruta entre Gemini y Ollama local según AI_PROVIDER (auto | gemini | ollama)."""
+    if AI_PROVIDER == "ollama":
+        return await _call_ollama_json(prompt, images=images, temperature=temperature)
+
     parts: list[dict[str, Any]] = [{"text": prompt}]
     if images:
         for img_b, mime in images:
             parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(img_b).decode("ascii")}})
-    return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
+
+    if AI_PROVIDER == "gemini" or not OLLAMA_URL:
+        return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
+
+    if GEMINI_API_KEY:
+        try:
+            return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
+        except Exception as exc:
+            logger.warning("Gemini falló (%s). Usando respaldo local Ollama (%s).", exc, OLLAMA_URL)
+
+    return await _call_ollama_json(prompt, images=images, temperature=temperature)
 
 
 async def identify_product_from_image(
