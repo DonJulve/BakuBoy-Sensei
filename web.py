@@ -463,7 +463,8 @@ async def api_identify_photo(
     try:
         result = await identify_product_from_image(img_bytes, mime_type, user_hint=hint.strip())
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Error analizando imagen con Gemini: {exc}")
+        err_msg = str(exc) or type(exc).__name__
+        raise HTTPException(status_code=502, detail=f"Error analizando imagen con Gemini: {err_msg}")
 
     prod_name = str(result.get("name") or "Artículo desconocido").strip()
     prod_cat = str(result.get("category") or "Otros").strip()

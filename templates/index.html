@@ -233,6 +233,22 @@
       appearance: textfield;
     }
 
+    input[type="file"]::file-selector-button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.3rem 0.6rem;
+      margin-right: 0.5rem;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+
+    input[type="file"]::file-selector-button:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
     /* Estilo oscuro personalizado para select */
     select {
       -webkit-appearance: none;

@@ -915,6 +915,7 @@ async def identify_product_from_image(
     }
 
     async def _discover_models(client: httpx.AsyncClient) -> list[str]:
+        excluded = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image-generation")
         try:
             r = await client.get(
                 "https://generativelanguage.googleapis.com/v1beta/models",
@@ -927,30 +928,42 @@ async def identify_product_from_image(
             for m in models_data:
                 methods = m.get("supportedGenerationMethods", [])
                 name = str(m.get("name", "")).removeprefix("models/")
-                if "generateContent" in methods and "gemini" in name.lower():
+                low = name.lower()
+                if (
+                    "generateContent" in methods
+                    and "gemini" in low
+                    and not any(bad in low for bad in excluded)
+                ):
                     valid.append(name)
-            # Priorizar modelos flash más recientes
-            valid.sort(key=lambda n: ("flash" not in n.lower(), "lite" in n.lower(), n), reverse=False)
-            flash_first = [n for n in valid if "flash" in n.lower()]
-            others = [n for n in valid if "flash" not in n.lower()]
-            return flash_first + others
+            flash_lite = [n for n in valid if "flash-lite" in n.lower()]
+            flash_other = [n for n in valid if "flash" in n.lower() and "flash-lite" not in n.lower()]
+            rest = [n for n in valid if "flash" not in n.lower()]
+            return (flash_lite + flash_other + rest)[:6]
         except Exception:
             return []
 
     candidates = [GEMINI_MODEL] if GEMINI_MODEL else []
-    for fallback in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+    for fallback in ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
         if fallback not in candidates:
             candidates.append(fallback)
 
     last_err = None
     discovered_checked = False
-    async with httpx.AsyncClient(timeout=25.0) as client:
+    async with httpx.AsyncClient(timeout=20.0) as client:
         idx = 0
-        while idx < len(candidates):
+        while idx < len(candidates) and idx < 8:
             model = candidates[idx]
             idx += 1
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            resp = await client.post(url, headers=headers, json=body)
+            try:
+                resp = await client.post(url, headers=headers, json=body)
+            except httpx.TimeoutException:
+                last_err = f"Timeout (>20s) esperando respuesta de {model}"
+                continue
+            except httpx.HTTPError as exc:
+                last_err = f"Error de red en {model} ({type(exc).__name__}: {exc})"
+                continue
+
             if resp.status_code in (404, 429, 503):
                 last_err = f"Modelo {model}: {resp.status_code} ({resp.text[:180]})"
                 if not discovered_checked:
@@ -961,11 +974,14 @@ async def identify_product_from_image(
                 continue
             if resp.status_code >= 400:
                 raise RuntimeError(f"Error Gemini ({resp.status_code}) en {model}: {resp.text[:240]}")
+
             payload = resp.json()
-            text = payload["candidates"][0]["content"]["parts"][0]["text"]
+            text = payload["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if text.startswith("```"):
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
             return json.loads(text)
 
-    raise RuntimeError(last_err or "No se encontró ningún modelo Gemini compatible con tu clave.")
+    raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
 
 
 async def notify_telegram(text: str) -> bool:
