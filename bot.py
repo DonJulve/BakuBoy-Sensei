@@ -36,6 +36,7 @@ from telegram.ext import (
 from core import (
     ALLOWED_USER_ID,
     DB_PATH,
+    GEMINI_API_KEY,
     JST,
     RECEIPTS_DIR,
     STORES_PATH,
@@ -49,14 +50,17 @@ from core import (
     evaluate_price_data,
     format_distance,
     format_jpy,
+    fuzzy_find_friend_request,
     fuzzy_find_store,
     fuzzy_find_wishlist_item,
     get_budget_summary,
     get_db_connection,
+    get_friends_summary,
     get_jpy_to_eur_rate,
     get_store_status_for_date,
     get_visited_stores,
     haversine_km,
+    identify_product_from_image,
     init_db,
     load_json_file,
     market_search_urls,
@@ -543,6 +547,13 @@ async def handle_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
             f"*Añadido a wishlist:* `#{item_id}` [{category}] *{info['name']}* — Máx: {format_jpy(info['price'])}",
             parse_mode=ParseMode.MARKDOWN,
         )
+        return
+
+    if data.startswith("qfbuy:"):
+        _, fid_str, price_str = data.split(":", 2)
+        ok, msg = await mark_friend_item_purchased(int(fid_str), int(price_str))
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
 
 
 @restricted
@@ -1122,6 +1133,205 @@ async def cmd_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 
+async def mark_friend_item_purchased(item_id: int, paid_jpy: int) -> tuple[bool, str]:
+    """Marca un encargo de amigo como comprado y calcula la deuda total de ese amigo."""
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM friend_requests WHERE id = ? AND purchased = 0", (item_id,)
+        ).fetchone()
+        if item is None:
+            return False, f"[Error] El encargo `#{item_id}` no existe o ya estaba comprado."
+
+        rate, _, _ = await get_jpy_to_eur_rate()
+        paid_eur = round(paid_jpy * rate, 2)
+        now_iso = datetime.now(JST).isoformat()
+
+        conn.execute(
+            """
+            UPDATE friend_requests
+            SET purchased = 1,
+                paid_price_jpy = ?,
+                paid_price_eur = ?,
+                purchased_at = ?
+            WHERE id = ?
+            """,
+            (paid_jpy, paid_eur, now_iso, item_id),
+        )
+        conn.commit()
+
+    summary = get_friends_summary()
+    friend_info = next(
+        (f for f in summary["by_friend"] if f["friend_name"].lower() == item["friend_name"].lower()),
+        None,
+    )
+    owed_line = (
+        f"• Total que te debe *{md_escape(item['friend_name'])}*: "
+        f"{format_jpy(friend_info['owed_jpy'])} (*{friend_info['owed_eur']:.2f} €*)"
+        if friend_info
+        else ""
+    )
+    msg = (
+        f"*Encargo comprado para {md_escape(item['friend_name'])}*\n"
+        f"• Encargo `#{item['id']}`: *{md_escape(item['item_name'])}*\n"
+        f"• Pagado: *{format_jpy(paid_jpy)}* (~*{paid_eur:.2f} €*)\n"
+        f"{owed_line}"
+    )
+    return True, msg
+
+
+@restricted
+async def cmd_friend_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /encargo <amigo> <nombre> [max_jpy]."""
+    args = context.args
+    if not args or len(args) < 2:
+        await update.message.reply_text(
+            "Uso: `/encargo <amigo> <nombre> [max_jpy]`\n"
+            "Ejemplos:\n"
+            "• `/encargo Carlos Pokemon Cristal 8000`\n"
+            "• `/encargo Ana BakuTech Flare Dragaon`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    friend_name = args[0].strip()
+    max_jpy = parse_yen_amount(args[-1]) if len(args) >= 3 else None
+    item_tokens = args[1:-1] if max_jpy is not None else args[1:]
+    item_name = " ".join(item_tokens).strip()
+    if not item_name:
+        await update.message.reply_text("Indica el nombre del artículo a buscar.")
+        return
+
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO friend_requests (friend_name, item_name, max_price_jpy, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (friend_name, item_name, max_jpy, now_iso),
+        )
+        conn.commit()
+        fid = cur.lastrowid
+
+    max_txt = f" (Máx: {format_jpy(max_jpy)})" if max_jpy else ""
+    await update.message.reply_text(
+        f"*Encargo registrado* `#{fid}`\n"
+        f"• Amigo: *{md_escape(friend_name)}*\n"
+        f"• Artículo: *{md_escape(item_name)}*{max_txt}",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+@restricted
+async def cmd_friend_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /encargos [amigo]: muestra encargos pendientes y deudas."""
+    filter_friend = " ".join(context.args).strip().lower() if context.args else ""
+
+    with get_db_connection() as conn:
+        if filter_friend:
+            rows = conn.execute(
+                "SELECT * FROM friend_requests WHERE LOWER(friend_name) LIKE ? ORDER BY purchased, settled, id",
+                (f"%{filter_friend}%",),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM friend_requests ORDER BY friend_name, purchased, settled, id"
+            ).fetchall()
+
+    if not rows:
+        await update.message.reply_text("No hay encargos de amigos registrados. Usa `/encargo <amigo> <artículo> [max_jpy]`.", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    pending = [r for r in rows if r["purchased"] == 0]
+    unsettled = [r for r in rows if r["purchased"] == 1 and r["settled"] == 0]
+    summary = get_friends_summary()
+
+    lines = ["*Encargos de Amigos*"]
+    if pending:
+        lines.append("\n*Por buscar/comprar:*")
+        for r in pending:
+            max_txt = f" — Máx: {format_jpy(int(r['max_price_jpy']))}" if r["max_price_jpy"] else ""
+            lines.append(f"• `#{r['id']}` *{md_escape(r['friend_name'])}*: {md_escape(r['item_name'])}{max_txt}")
+
+    if unsettled:
+        lines.append("\n*Comprados (pendientes de cobro):*")
+        for r in unsettled:
+            lines.append(
+                f"• `#{r['id']}` *{md_escape(r['friend_name'])}*: {md_escape(r['item_name'])} — "
+                f"*{format_jpy(int(r['paid_price_jpy'] or 0))}* ({float(r['paid_price_eur'] or 0.0):.2f} €)"
+            )
+
+    if summary["by_friend"]:
+        lines.append("\n*Resumen de deudas:*")
+        for f in summary["by_friend"]:
+            if f["owed_jpy"] > 0:
+                lines.append(
+                    f"• *{md_escape(f['friend_name'])}* ({f['owed_count']} art.): "
+                    f"*{format_jpy(f['owed_jpy'])}* (*{f['owed_eur']:.2f} €*)"
+                )
+        lines.append(
+            f"\n*Total que te deben:* *{format_jpy(summary['total_owed_jpy'])}* (*{summary['total_owed_eur']:.2f} €*)"
+        )
+
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_friend_bought(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /encargo_comprado <id> <precio_pagado_jpy>."""
+    args = context.args
+    if not args or len(args) < 2:
+        await update.message.reply_text(
+            "Uso: `/encargo_comprado <id> <precio_pagado_jpy>`\nEjemplo: `/encargo_comprado 2 4500`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    target = args[0].lstrip("#").strip()
+    paid_jpy = parse_yen_amount(args[-1])
+    if not target.isdigit() or paid_jpy is None:
+        await update.message.reply_text("Indica el ID numérico del encargo y el precio en yenes (ej. `/encargo_comprado 2 4500`).", parse_mode=ParseMode.MARKDOWN)
+        return
+
+    _, msg = await mark_friend_item_purchased(int(target), paid_jpy)
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+
+@restricted
+async def cmd_friend_settled(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler de /encargo_pagado <id_o_amigo>: marca la deuda como saldada."""
+    if not context.args:
+        await update.message.reply_text(
+            "Uso: `/encargo_pagado <id_o_amigo>`\nEjemplos: `/encargo_pagado 2` o `/encargo_pagado Carlos`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    target = " ".join(context.args).strip()
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        if target.lstrip("#").isdigit():
+            fid = int(target.lstrip("#"))
+            cur = conn.execute(
+                "UPDATE friend_requests SET settled = 1, settled_at = ? WHERE id = ? AND purchased = 1 AND settled = 0",
+                (now_iso, fid),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE friend_requests SET settled = 1, settled_at = ? WHERE LOWER(friend_name) = LOWER(?) AND purchased = 1 AND settled = 0",
+                (now_iso, target),
+            )
+        conn.commit()
+
+    if cur.rowcount == 0:
+        await update.message.reply_text(f"No hay deudas pendientes para `{target}`.", parse_mode=ParseMode.MARKDOWN)
+    else:
+        await update.message.reply_text(
+            f"*Deuda saldada* ({cur.rowcount} artículo(s) marcados como pagados para `{target}`).",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+
 @restricted
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handler de /backup: envía hunter.db al usuario bajo demanda."""
@@ -1179,6 +1389,133 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 @restricted
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """
+    Si el texto/pie de foto menciona 'ticket', 'recibo', 'T<id>' o '#<id>', guarda la foto como ticket.
+    En caso contrario, intenta reconocer el producto mediante Gemini Vision.
+    """
+    if not update.message or not update.message.photo:
+        return
+
+    caption = (update.message.caption or "").strip()
+    is_receipt = bool(
+        re.search(r"\b(ticket|recibo)\b|\bT\d+\b|^#\d+\b", caption, re.IGNORECASE)
+    )
+    if is_receipt:
+        await handle_receipt_photo(update, context)
+        return
+
+    if not GEMINI_API_KEY:
+        await update.message.reply_text(
+            "Para reconocer productos por foto necesito `GEMINI_API_KEY` en `.env` (gratuita en Google AI Studio).\n"
+            "Si querías guardar esta foto como ticket de compra, envíala escribiendo `ticket` en el comentario.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    status_msg = await update.message.reply_text("Analizando foto del producto...")
+    try:
+        tg_file = await update.message.photo[-1].get_file()
+        img_bytes = bytes(await tg_file.download_as_bytearray())
+        result = await identify_product_from_image(img_bytes, "image/jpeg", user_hint=caption)
+    except Exception as exc:
+        logger.error("Error en reconocimiento por foto: %s", exc)
+        await status_msg.edit_text(f"No pude analizar la imagen ({exc}).")
+        return
+
+    prod_name = str(result.get("name") or "Artículo desconocido").strip()
+    prod_cat = str(result.get("category") or "Otros").strip()
+    prod_cond = str(result.get("condition") or "Desconocido").strip()
+    prod_details = str(result.get("details") or "").strip()
+
+    # Precio desde el pie de foto si el usuario lo escribió, si no el detectado en la etiqueta
+    caption_price = parse_yen_amount(caption) if caption else None
+    detected_price = result.get("detected_price_jpy")
+    try:
+        detected_price = int(detected_price) if detected_price else None
+    except (TypeError, ValueError):
+        detected_price = None
+    price_jpy = caption_price or detected_price
+
+    lines = [
+        f"*Producto identificado:* *{md_escape(prod_name)}*",
+        f"• Categoría: *{md_escape(prod_cat)}* | Estado estimado: *{md_escape(prod_cond)}*",
+    ]
+    if prod_details:
+        lines.append(f"• Detalle: _{md_escape(prod_details)}_")
+
+    buttons = []
+    if price_jpy and price_jpy > 0:
+        eval_data = await evaluate_price_data(prod_name, price_jpy)
+        lines.append(
+            f"\n*Precio detectado:* *{format_jpy(price_jpy)}* (~*{eval_data['price_eur']:.2f} €*)"
+        )
+        if eval_data["tax_free_applies"]:
+            lines.append(
+                f"*Tax-Free (>= {format_jpy(TAX_FREE_MIN_JPY)}):* ~{format_jpy(eval_data['tax_free_jpy'])} "
+                f"({eval_data['tax_free_eur']:.2f} €)"
+            )
+        if eval_data["item"]:
+            it = eval_data["item"]
+            lines.append(
+                f"*En tu wishlist:* `#{it['id']}` {md_escape(it['name'])} (Máx: {format_jpy(int(it['max_price_jpy']))})\n"
+                f"*Veredicto:* {eval_data['verdict_label']}"
+            )
+            if not it["purchased"]:
+                buttons.append([
+                    InlineKeyboardButton(
+                        f"Marcar comprado ({format_jpy(price_jpy)})",
+                        callback_data=f"qbuy:{it['id']}:{price_jpy}",
+                    )
+                ])
+        else:
+            token = uuid.uuid4().hex[:8]
+            context.user_data.setdefault("pending_adds", {})[token] = {
+                "name": prod_name,
+                "price": price_jpy,
+            }
+            buttons.append([
+                InlineKeyboardButton("+ Añadir BakuTech", callback_data=f"qadd:BakuTech:{token}"),
+                InlineKeyboardButton("+ Añadir Nintendo", callback_data=f"qadd:Nintendo:{token}"),
+            ])
+    else:
+        wl_match = fuzzy_find_wishlist_item(prod_name, include_purchased=True)
+        if wl_match:
+            lines.append(
+                f"\n*Coincide en tu wishlist:* `#{wl_match['id']}` {md_escape(wl_match['name'])} "
+                f"(Máx: {format_jpy(int(wl_match['max_price_jpy']))})"
+            )
+
+    friend_match = fuzzy_find_friend_request(prod_name, include_purchased=False)
+    if friend_match:
+        f_max = f" (Máx: {format_jpy(int(friend_match['max_price_jpy']))})" if friend_match.get("max_price_jpy") else ""
+        lines.append(
+            f"\n*Encargo de amigo:* *{md_escape(friend_match['friend_name'])}* busca "
+            f"`#{friend_match['id']}` {md_escape(friend_match['item_name'])}{f_max}"
+        )
+        if price_jpy and price_jpy > 0:
+            buttons.append([
+                InlineKeyboardButton(
+                    f"Comprado para {friend_match['friend_name']} ({format_jpy(price_jpy)})",
+                    callback_data=f"qfbuy:{friend_match['id']}:{price_jpy}",
+                )
+            ])
+
+    urls = market_search_urls(prod_name)
+    lines.append(
+        f"\n*Comparar mercado JP:* "
+        f"[JPFans]({urls['jpfans']}) · [Mandarake]({urls['mandarake']}) · "
+        f"[Suruga-ya]({urls['surugaya']}) · [Mercari]({urls['mercari']})"
+    )
+
+    await status_msg.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+    )
+
+
 async def handle_receipt_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Guarda una foto de ticket enviada por Telegram en data/receipts y la asocia a un ticket/compra."""
     if not update.message or not update.message.photo:
@@ -1283,6 +1620,10 @@ async def post_init(application: Application) -> None:
         BotCommand("yen", "Convierte yenes (JPY) a euros (EUR)"),
         BotCommand("taxfree", "Compras Tax-Free para el aeropuerto"),
         BotCommand("comparar", "Enlaces de comparativa en tiendas"),
+        BotCommand("encargo", "Añade un pedido para un amigo"),
+        BotCommand("encargos", "Lista pedidos de amigos y deudas"),
+        BotCommand("encargo_comprado", "Marca un encargo como comprado"),
+        BotCommand("encargo_pagado", "Salda deuda de un amigo"),
         BotCommand("recordatorio", "Programa alerta puntual en hora JST"),
         BotCommand("japones", "Glosario rápido para etiquetas japonesas"),
         BotCommand("frases", "Frases en japonés para tiendas"),
@@ -1387,13 +1728,17 @@ def main() -> None:
     app.add_handler(CommandHandler("yen", cmd_jpy_to_eur))
     app.add_handler(CommandHandler("taxfree", cmd_taxfree))
     app.add_handler(CommandHandler("comparar", cmd_compare))
+    app.add_handler(CommandHandler("encargo", cmd_friend_add))
+    app.add_handler(CommandHandler("encargos", cmd_friend_list))
+    app.add_handler(CommandHandler("encargo_comprado", cmd_friend_bought))
+    app.add_handler(CommandHandler("encargo_pagado", cmd_friend_settled))
     app.add_handler(CommandHandler("recordatorio", cmd_reminder))
     app.add_handler(CommandHandler("japones", cmd_japanese_glossary))
     app.add_handler(CommandHandler("frases", cmd_phrases))
     app.add_handler(CommandHandler("backup", cmd_backup))
     app.add_handler(CallbackQueryHandler(handle_inline_callback))
     app.add_handler(MessageHandler(filters.LOCATION, handle_location))
-    app.add_handler(MessageHandler(filters.PHOTO, handle_receipt_photo))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_direct_price_text))
     app.add_error_handler(error_handler)
 

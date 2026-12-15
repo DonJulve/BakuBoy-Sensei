@@ -4,6 +4,7 @@ Contiene configuración, SQLite (WAL), caché FX resiliente, búsqueda difusa,
 cálculo Tax-Free, geofencing Haversine y utilidades de itinerario.
 """
 
+import base64
 import difflib
 import json
 import logging
@@ -30,6 +31,8 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_USER_ID = int(os.getenv("ALLOWED_USER_ID", "0"))
 BUDGET_EUR = float(os.getenv("BUDGET_EUR", "1000"))
 WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
@@ -148,6 +151,25 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS friend_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                friend_name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Otros',
+                item_name TEXT NOT NULL,
+                max_price_jpy INTEGER,
+                purchased INTEGER NOT NULL DEFAULT 0,
+                paid_price_jpy INTEGER,
+                paid_price_eur REAL,
+                settled INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                purchased_at TEXT,
+                settled_at TEXT
+            )
+            """
+        )
+        conn.commit()
         conn.commit()
     logger.info("Base de datos SQLite lista en %s", DB_PATH)
 
@@ -774,6 +796,118 @@ def build_balance_summary(target_date: date) -> str:
                 f"{format_jpy(cat['total_jpy'])} (*{cat['total_eur']:.2f} €*)"
             )
     return "\n".join(lines)
+
+
+def get_friends_summary() -> dict[str, Any]:
+    """Devuelve resumen de encargos pendientes y deuda por amigo."""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT friend_name,
+                   SUM(CASE WHEN purchased = 0 THEN 1 ELSE 0 END) AS pending_count,
+                   SUM(CASE WHEN purchased = 1 AND settled = 0 THEN 1 ELSE 0 END) AS owed_count,
+                   COALESCE(SUM(CASE WHEN purchased = 1 AND settled = 0 THEN paid_price_jpy ELSE 0 END), 0) AS owed_jpy,
+                   COALESCE(SUM(CASE WHEN purchased = 1 AND settled = 0 THEN paid_price_eur ELSE 0.0 END), 0.0) AS owed_eur
+            FROM friend_requests
+            GROUP BY LOWER(friend_name)
+            ORDER BY owed_eur DESC, pending_count DESC, friend_name ASC
+            """
+        ).fetchall()
+
+    by_friend = [
+        {
+            "friend_name": r["friend_name"],
+            "pending_count": int(r["pending_count"] or 0),
+            "owed_count": int(r["owed_count"] or 0),
+            "owed_jpy": int(r["owed_jpy"] or 0),
+            "owed_eur": round(float(r["owed_eur"] or 0.0), 2),
+        }
+        for r in rows
+    ]
+    total_owed_jpy = sum(f["owed_jpy"] for f in by_friend)
+    total_owed_eur = round(sum(f["owed_eur"] for f in by_friend), 2)
+    return {
+        "total_owed_jpy": total_owed_jpy,
+        "total_owed_eur": total_owed_eur,
+        "by_friend": by_friend,
+    }
+
+
+def fuzzy_find_friend_request(query: str, include_purchased: bool = False) -> Optional[dict[str, Any]]:
+    """Busca un encargo de amigo por coincidencia parcial/difusa."""
+    q_norm = " ".join(query.lower().split())
+    if not q_norm:
+        return None
+    sql = "SELECT * FROM friend_requests"
+    if not include_purchased:
+        sql += " WHERE purchased = 0"
+    with get_db_connection() as conn:
+        rows = conn.execute(sql).fetchall()
+
+    best_row = None
+    best_score = 0.0
+    for row in rows:
+        name_norm = " ".join(row["item_name"].lower().split())
+        if q_norm == name_norm:
+            score = 1.0
+        elif q_norm in name_norm or name_norm in q_norm:
+            score = max(0.80, difflib.SequenceMatcher(None, q_norm, name_norm).ratio())
+        else:
+            score = difflib.SequenceMatcher(None, q_norm, name_norm).ratio()
+        if score > best_score:
+            best_score = score
+            best_row = row
+    return dict(best_row) if best_row is not None and best_score >= 0.45 else None
+
+
+async def identify_product_from_image(
+    image_bytes: bytes, mime_type: str = "image/jpeg", user_hint: str = ""
+) -> dict[str, Any]:
+    """
+    Identifica un artículo de coleccionismo (Bakugan/BakuTech/Nintendo/etc.)
+    mediante la API REST de Gemini Vision.
+    """
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY no configurada")
+
+    b64_data = base64.b64encode(image_bytes).decode("ascii")
+    hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
+    prompt = (
+        "Eres un experto en coleccionismo japonés (especialmente Bakugan, BakuTech, "
+        "videojuegos y consolas Nintendo, y tiendas de segunda mano de Japón como Mandarake, "
+        "Suruga-ya y Hard Off).\n"
+        "Analiza la imagen y devuelve ÚNICAMENTE un JSON válido con estas claves:\n"
+        '- "name": nombre exacto del producto (en inglés/romaji estándar de coleccionista).\n'
+        '- "category": una de ["BakuTech", "Bakugan", "Nintendo", "Otros"].\n'
+        '- "condition": una de ["CIB", "Suelto", "Precintado", "Junk", "Desconocido"].\n'
+        '- "detected_price_jpy": número entero en yenes si ves una etiqueta de precio clara, o null.\n'
+        '- "details": explicación breve de 1 frase en español (edición, atributo, región o estado).'
+        f"{hint_line}"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    body = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime_type, "data": b64_data}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.2,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        resp = await client.post(url, json=body)
+        resp.raise_for_status()
+        payload = resp.json()
+
+    text = payload["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(text)
 
 
 async def notify_telegram(text: str) -> bool:

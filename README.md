@@ -87,12 +87,16 @@ BakuBoy-Sensei/
 | `/tiendas [ciudad]` | Lista tiendas de una ciudad con botones para marcar visitadas. | `/tiendas Osaka` |
 | `/visitada <nombre>` | Marca o desmarca una tienda como visitada. | `/visitada Mandarake Grand Chaos` |
 | `/comparar [nombre]` | Enlaces de comparativa (incluye JPFans; por defecto `Helios MK 2`). | `/comparar Helios MK 2` |
+| `/encargo <amigo> <artículo> [max_jpy]` | Añade un pedido para un amigo. | `/encargo Carlos Pokemon Cristal 8000` |
+| `/encargos [amigo]` | Lista encargos pendientes y cuánto te deben. | `/encargos` |
+| `/encargo_comprado <id> <jpy>` | Marca un encargo como comprado y suma la deuda. | `/encargo_comprado 1 6500` |
+| `/encargo_pagado <id_o_amigo>` | Marca la deuda de un amigo como saldada. | `/encargo_pagado Carlos` |
 | `/recordatorio <tiempo> <texto>` | Alerta puntual en hora JST (`30m`, `2h`, `14:30`). | `/recordatorio 30m Revisar vitrina` |
 | `/japones` | Glosario de etiquetas japonesas en tienda. | `/japones` |
 | `/frases` | Frases útiles en japonés para enseñar al dependiente. | `/frases` |
 | `/backup` | Envía una copia de `hunter.db` por Telegram. | `/backup` |
 | **Enviar Ubicación** | Las 3 tiendas más cercanas con Google Maps. | *(Clip -> Ubicación)* |
-| **Enviar Foto de Ticket** | Guarda la foto en `./data/receipts/` asociada al último ticket (o indica `T1` / `#5` en el pie). | *(Adjuntar foto)* |
+| **Enviar Foto** | Identifica el producto por imagen con Gemini Vision (si escribes `ticket`, `T1` o `#5` al pie, la guarda como ticket en `./data/receipts/`). | *(Adjuntar foto)* |
 
 ---
 

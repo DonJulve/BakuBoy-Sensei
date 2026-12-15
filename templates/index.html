@@ -793,6 +793,36 @@
         </div>
       </div>
     </section>
+
+    <!-- Encargos de Amigos y Deudas -->
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.85rem;">
+        <h2 style="border:none; padding:0; margin:0;">Encargos de Amigos y Deudas <span id="friends-total-badge" class="muted"></span></h2>
+      </div>
+      <div id="friends-debt-pills" style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;"></div>
+      <form class="inline-form" onsubmit="addFriendRequest(event)">
+        <input id="friend-name" placeholder="Amigo (ej. Carlos)" required />
+        <select id="friend-cat">
+          <option value="BakuTech">BakuTech</option>
+          <option value="Bakugan">Bakugan</option>
+          <option value="Nintendo">Nintendo</option>
+          <option value="Otros">Otros</option>
+        </select>
+        <input id="friend-item" placeholder="Artículo a buscar" required />
+        <input id="friend-max" type="number" min="1" placeholder="Máx ¥ (opc.)" />
+        <button type="submit">+ Encargo</button>
+      </form>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Amigo</th><th>Artículo</th><th>Máx / Pagado</th><th>Estado</th><th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="friends-tbody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <div id="toast-container" aria-live="polite"></div>
@@ -1181,6 +1211,7 @@
           </div>
         </div>`;
       }).join("");
+      renderFriends();
     }
 
     function selectCity(city) { selectedCity = city; renderAll(); }
@@ -1893,6 +1924,117 @@
     updateDualClock();
     setInterval(updateDualClock, 30000);
     loadDashboard();
+
+    function renderFriends() {
+      const summary = appData.friends_summary || { total_owed_jpy: 0, total_owed_eur: 0, by_friend: [] };
+      const rows = appData.friend_requests || [];
+      document.getElementById("friends-total-badge").textContent =
+        summary.total_owed_jpy > 0
+          ? `(Te deben ${fmtJpy(summary.total_owed_jpy)} / ${summary.total_owed_eur.toFixed(2)} €)`
+          : "(Sin deudas pendientes)";
+
+      const pillsEl = document.getElementById("friends-debt-pills");
+      const debtors = (summary.by_friend || []).filter(f => f.owed_jpy > 0);
+      pillsEl.innerHTML = debtors.length
+        ? debtors.map(f => `
+          <div class="badge" style="display:flex; align-items:center; gap:0.5rem; color:var(--text);">
+            <span><strong>${esc(f.friend_name)}</strong>: ${fmtJpy(f.owed_jpy)} (${f.owed_eur.toFixed(2)} €)</span>
+            <button type="button" class="btn-sm btn-green" data-friend="${encodeURIComponent(f.friend_name)}" onclick="settleAllFriend(decodeURIComponent(this.dataset.friend))">Saldar</button>
+          </div>
+        `).join("")
+        : `<span class="muted">Ningún amigo te debe dinero ahora mismo.</span>`;
+
+      const tbody = document.getElementById("friends-tbody");
+      tbody.innerHTML = rows.length ? rows.map(r => {
+        const priceCell = r.purchased
+          ? `<strong>${fmtJpy(r.paid_price_jpy)}</strong> <span class="muted">(${Number(r.paid_price_eur).toFixed(2)} €)</span>`
+          : (r.max_price_jpy ? `Máx ${fmtJpy(r.max_price_jpy)}` : `<span class="muted">Sin máx</span>`);
+        let statusTag = `<span style="color:var(--yellow);">Pendiente</span>`;
+        if (r.purchased && !r.settled) statusTag = `<span style="color:var(--accent);">Comprado (debe)</span>`;
+        if (r.settled) statusTag = `<span style="color:var(--green);">Saldado</span>`;
+
+        let actions = "";
+        if (!r.purchased) {
+          actions += `<button class="btn-sm btn-green" onclick="buyFriendRequest(${r.id}, ${r.max_price_jpy || 0})">Comprado</button> `;
+        } else if (!r.settled) {
+          actions += `<button class="btn-sm btn-outline" onclick="settleFriendItem(${r.id})">Pagado</button> `;
+        }
+        actions += `<button class="btn-sm btn-red" onclick="deleteFriendRequest(${r.id})">Borrar</button>`;
+
+        return `<tr>
+          <td>#${r.id}</td>
+          <td><strong>${esc(r.friend_name)}</strong></td>
+          <td>[${esc(r.category)}] ${esc(r.item_name)}</td>
+          <td>${priceCell}</td>
+          <td>${statusTag}</td>
+          <td style="white-space:nowrap;">${actions}</td>
+        </tr>`;
+      }).join("") : `<tr><td colspan="6" class="muted">No hay encargos registrados.</td></tr>`;
+    }
+
+    async function addFriendRequest(e) {
+      e.preventDefault();
+      const maxVal = document.getElementById("friend-max").value;
+      const res = await apiFetch("/api/friends", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          friend_name: document.getElementById("friend-name").value,
+          category: document.getElementById("friend-cat").value,
+          item_name: document.getElementById("friend-item").value,
+          max_price_jpy: maxVal ? Number(maxVal) : null,
+          notify_bot: true
+        })
+      });
+      if (res && res.ok) {
+        document.getElementById("friend-item").value = "";
+        document.getElementById("friend-max").value = "";
+        showToast("Encargo añadido", "success");
+        await loadDashboard();
+      }
+    }
+
+    async function buyFriendRequest(id, suggested) {
+      const val = await openPromptModal("Registrar compra de encargo", "¿Cuánto pagaste en yenes (JPY)?", suggested || "");
+      if (!val || isNaN(val) || Number(val) <= 0) return;
+      const res = await apiFetch(`/api/friends/${id}/buy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paid_price_jpy: Number(val), notify_bot: true })
+      });
+      if (res && res.ok) {
+        showToast("Encargo marcado como comprado", "success");
+        await loadDashboard();
+      }
+    }
+
+    async function settleFriendItem(id) {
+      const res = await apiFetch(`/api/friends/${id}/settle`, { method: "POST" });
+      if (res && res.ok) {
+        showToast("Encargo marcado como saldado", "success");
+        await loadDashboard();
+      }
+    }
+
+    async function settleAllFriend(friendName) {
+      const ok = await openConfirmModal("Saldar deuda", `¿Marcar todas las compras pendientes de ${friendName} como pagadas?`);
+      if (!ok) return;
+      const res = await apiFetch(`/api/friends/settle-friend/${encodeURIComponent(friendName)}`, { method: "POST" });
+      if (res && res.ok) {
+        showToast(`Deuda de ${friendName} saldada`, "success");
+        await loadDashboard();
+      }
+    }
+
+    async function deleteFriendRequest(id) {
+      const ok = await openConfirmModal("Eliminar encargo", `¿Eliminar el encargo #${id}?`);
+      if (!ok) return;
+      const res = await apiFetch(`/api/friends/${id}`, { method: "DELETE" });
+      if (res && res.ok) {
+        showToast(`Encargo #${id} eliminado`, "info");
+        await loadDashboard();
+      }
+    }
   </script>
 </body>
 

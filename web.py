@@ -37,6 +37,7 @@ from core import (
     format_jpy,
     get_budget_summary,
     get_db_connection,
+    get_friends_summary,
     get_jpy_to_eur_rate,
     get_store_notes,
     get_store_status_for_date,
@@ -142,6 +143,19 @@ class TaxFreeTogglePayload(BaseModel):
     tax_free: bool
 
 
+class FriendRequestCreate(BaseModel):
+    friend_name: str = Field(..., min_length=1, max_length=60)
+    item_name: str = Field(..., min_length=1, max_length=140)
+    category: str = Field(default="Otros", max_length=40)
+    max_price_jpy: Optional[int] = Field(default=None, gt=0)
+    notify_bot: bool = True
+
+
+class FriendPurchasePayload(BaseModel):
+    paid_price_jpy: int = Field(..., gt=0)
+    notify_bot: bool = True
+
+
 # ---------------------------------------------------------------------------
 # Rutas HTML y API REST
 # ---------------------------------------------------------------------------
@@ -173,6 +187,12 @@ async def api_dashboard():
                 "SELECT * FROM receipts ORDER BY id DESC"
             ).fetchall()
         ]
+        friend_requests = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM friend_requests ORDER BY settled ASC, purchased ASC, friend_name ASC, id DESC"
+            ).fetchall()
+        ]
 
     today_jst = datetime.now(JST).date()
     visited = get_visited_stores()
@@ -197,7 +217,104 @@ async def api_dashboard():
         "today_jst": today_jst.isoformat(),
         "tax_free_min_jpy": TAX_FREE_MIN_JPY,
         "tax_free_summary": build_tax_free_summary(rate),
+        "friend_requests": friend_requests,
+        "friends_summary": get_friends_summary(),
     }
+
+
+@app.post("/api/friends", dependencies=[Depends(verify_auth)])
+async def api_add_friend_request(payload: FriendRequestCreate):
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO friend_requests (friend_name, category, item_name, max_price_jpy, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                payload.friend_name.strip(),
+                payload.category.strip(),
+                payload.item_name.strip(),
+                payload.max_price_jpy,
+                now_iso,
+            ),
+        )
+        conn.commit()
+        fid = cur.lastrowid
+
+    if payload.notify_bot:
+        max_txt = f" (Máx: {format_jpy(payload.max_price_jpy)})" if payload.max_price_jpy else ""
+        await notify_telegram(
+            f"*[Web] Nuevo encargo* `#{fid}` de *{payload.friend_name.strip()}*: "
+            f"{payload.item_name.strip()}{max_txt}"
+        )
+    return {"ok": True, "id": fid}
+
+
+@app.post("/api/friends/{item_id}/buy", dependencies=[Depends(verify_auth)])
+async def api_buy_friend_request(item_id: int, payload: FriendPurchasePayload):
+    rate, _, _ = await get_jpy_to_eur_rate()
+    paid_eur = round(payload.paid_price_jpy * rate, 2)
+    now_iso = datetime.now(JST).isoformat()
+
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM friend_requests WHERE id = ? AND purchased = 0", (item_id,)
+        ).fetchone()
+        if item is None:
+            raise HTTPException(status_code=404, detail="Encargo no encontrado o ya comprado")
+        conn.execute(
+            """
+            UPDATE friend_requests
+            SET purchased = 1, paid_price_jpy = ?, paid_price_eur = ?, purchased_at = ?
+            WHERE id = ?
+            """,
+            (payload.paid_price_jpy, paid_eur, now_iso, item_id),
+        )
+        conn.commit()
+
+    if payload.notify_bot:
+        await notify_telegram(
+            f"*[Web] Encargo comprado* para *{item['friend_name']}*: "
+            f"{item['item_name']} por *{format_jpy(payload.paid_price_jpy)}* ({paid_eur:.2f} €)."
+        )
+    return {"ok": True}
+
+
+@app.post("/api/friends/{item_id}/settle", dependencies=[Depends(verify_auth)])
+async def api_settle_friend_item(item_id: int):
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE friend_requests SET settled = 1, settled_at = ? WHERE id = ? AND purchased = 1",
+            (now_iso, item_id),
+        )
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Encargo no encontrado o no comprado")
+    return {"ok": True}
+
+
+@app.post("/api/friends/settle-friend/{friend_name}", dependencies=[Depends(verify_auth)])
+async def api_settle_all_for_friend(friend_name: str):
+    now_iso = datetime.now(JST).isoformat()
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE friend_requests SET settled = 1, settled_at = ? WHERE LOWER(friend_name) = LOWER(?) AND purchased = 1 AND settled = 0",
+            (now_iso, friend_name),
+        )
+        conn.commit()
+    return {"ok": True, "settled_count": cur.rowcount}
+
+
+@app.delete("/api/friends/{item_id}", dependencies=[Depends(verify_auth)])
+async def api_delete_friend_request(item_id: int):
+    with get_db_connection() as conn:
+        cur = conn.execute("DELETE FROM friend_requests WHERE id = ?", (item_id,))
+        conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Encargo no encontrado")
+    return {"ok": True}
 
 
 @app.post("/api/wishlist", dependencies=[Depends(verify_auth)])
