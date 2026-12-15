@@ -2,9 +2,10 @@
 
 Asistente personal de viaje por Telegram + **Dashboard Web** diseñado para **caza de coleccionismo en Japón** (**Bakugan / BakuTech** y **Nintendo**) durante el viaje del **16 de diciembre de 2026 al 2 de enero de 2027**.
 
-Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante **Docker Compose**, con dos servicios coordinados sobre la misma base de datos **SQLite (modo WAL)**:
+Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante **Docker Compose**, con dos servicios principales (más un tercer servicio opcional de **IA local con Ollama**) sobre la misma base de datos **SQLite (modo WAL)**:
 1. `bakuboy-sensei-bot`: Bot de Telegram en **long polling** + planificador `APScheduler` en `Asia/Tokyo` (con registro automático de comandos en el menú `/`).
 2. `bakuboy-sensei-web`: Dashboard Web en **FastAPI** (`http://<IP-RPi>:8080`) sincronizado con el bot y capaz de enviarle notificaciones.
+3. `ollama` *(opcional, perfil `local-ai`)*: Motor de IA local para reconocimiento de fotos y traductor sin depender de cuotas externas.
 
 ---
 
@@ -37,9 +38,17 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
 
 5. **Dashboard Web (`bakuboy-sensei-web`)**
    - Barra de progreso del presupuesto con **desglose por categoría**, wishlist interactiva (con filtro y **edición**), historial de compras **agrupado por ticket/lote (`#T1`, `#T2`...)** con **subida y visor de fotos de tickets** almacenadas en `./data/receipts/`, **deshacer compra**, borrar individual y **vaciar compras**.
-   - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida, **checklist de maleta de vuelta** y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **atajos de Google Maps "Cerca en Maps"** (Hard Off, Book Off, Suruga-ya, Mandarake), **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** (con botón para borrarla) y **itinerario completo desplegable**.
-   - **Reloj dual `JP / ES`** en la cabecera, **modal "Guía JP / Frases"** (tarjetas en pantalla grande para enseñar al dependiente, chips de copia en 1 toque en japonés y glosario de etiquetas), botones para enviar itinerario/balance al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
+   - **Encargos de Amigos y Deudas:** sección dedicada para apuntar qué buscar para cada amigo, registrar sus compras (también seleccionables dentro del modal **`+ Compra`** de cada tienda y visibles en el **Historial de Compras** con etiqueta `Amigo`), ver cuánto te debe cada uno en JPY/EUR y saldar deudas en 1 clic.
+   - **Reconocimiento de productos por foto (IA):** sube una foto desde **cámara o galería** en móvil/PC para identificar Bakugan/BakuTech/Nintendo, obtener **rango de precio medio orientativo online en Japón** (con **Google Search Grounding** y enlaces a fuentes consultadas cuando Gemini los devuelve), cruce automático con tu wishlist y encargos de amigos, y botones rápidos de compra/alta.
+   - **Traductor bidireccional ES ↔ JP (IA):** integrado en el modal **"Guía JP / Traductor"** con selector `Auto (ES ↔ JP)`, `ES → JP` y `JP → ES` (soporta español, kanji/kana y romaji), lectura en romaji, copia rápida y modo **Pantalla grande** para enseñar al dependiente.
+   - Evaluador rápido, **conversores bidireccionales `JPY ↔ EUR`**, **calculadora de Carrito Tax-Free** (`>= 5.500 ¥`), **sección Tax-Free para el Aeropuerto** (reembolso estimado, checklist de salida, **checklist de maleta de vuelta** y toggle `[TF]` por compra), filtro/búsqueda de tiendas, **atajos de Google Maps "Cerca en Maps"** (Hard Off, Book Off, Suruga-ya, Mandarake), **tiendas visitadas tachadas** (con switch **Ocultar visitadas**), **notas personales por tienda** y **itinerario completo desplegable**.
+   - **Reloj dual `JP / ES`** en la cabecera, botones para enviar itinerario/balance al bot, **exportar a Excel (`.xlsx`)**, descargar **Backup (`.db`)** y **Restaurar (`.db`)**.
    - Diseño **totalmente responsive para móvil**, modales y notificaciones *toast* en tema oscuro, y protección opcional por contraseña (`WEB_PASSWORD` en `.env`).
+
+6. **IA Híbrida (Gemini Vision + Respaldo Local con Ollama)**
+   - Configurable mediante `AI_PROVIDER` (`auto`, `gemini` o `ollama`).
+   - En modo `auto`, utiliza la API gratuita de **Gemini** (con autodescubrimiento de modelos y Google Search Grounding) y, si se agota la cuota (`429`) o falla el servicio (`503`), hace **fallback automático a Ollama local**.
+   - En modo `ollama`, funciona **100% en local** sin cuotas ni claves externas.
 
 ---
 
@@ -53,11 +62,12 @@ BakuBoy-Sensei/
 ├── templates/
 │   └── index.html        # Interfaz web oscura responsive
 ├── Dockerfile            # Imagen python:3.12-slim (ARM64) con tzdata en Asia/Tokyo
-├── docker-compose.yml    # Servicios bakuboy-sensei-bot y bakuboy-sensei-web
+├── docker-compose.yml    # Servicios bot, web y perfil opcional local-ai (Ollama)
 ├── requirements.txt      # Dependencias Python
 ├── .env.example          # Plantilla de variables de entorno
 ├── stores.json           # Catálogo de tiendas clave
 ├── itinerary.json        # Ruta diaria del 16 dic 2026 al 2 ene 2027
+├── static/               # Icono personalizado
 └── data/                 # Volumen persistente con hunter.db y receipts/ (fotos de tickets)
 ```
 
@@ -94,9 +104,10 @@ BakuBoy-Sensei/
 | `/recordatorio <tiempo> <texto>` | Alerta puntual en hora JST (`30m`, `2h`, `14:30`). | `/recordatorio 30m Revisar vitrina` |
 | `/japones` | Glosario de etiquetas japonesas en tienda. | `/japones` |
 | `/frases` | Frases útiles en japonés para enseñar al dependiente. | `/frases` |
+| `/traducir <texto>` | Traductor bidireccional Español ↔ Japonés (soporta romaji). | `/traducir ¿Tienen este Bakugan con caja?` |
 | `/backup` | Envía una copia de `hunter.db` por Telegram. | `/backup` |
 | **Enviar Ubicación** | Las 3 tiendas más cercanas con Google Maps. | *(Clip -> Ubicación)* |
-| **Enviar Foto** | Identifica el producto por imagen con Gemini Vision (si escribes `ticket`, `T1` o `#5` al pie, la guarda como ticket en `./data/receipts/`). | *(Adjuntar foto)* |
+| **Enviar Foto** | Identifica el producto por imagen + precio estimado online (si escribes `ticket`, `T1` o `#5` al pie, la guarda como ticket en `./data/receipts/`). | *(Adjuntar foto)* |
 
 ---
 
@@ -121,17 +132,41 @@ cd BakuBoy-Sensei
 cp .env.example .env
 nano .env
 ```
-Rellena `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_ID`, `BUDGET_EUR`, `WEB_PORT` (por defecto `8080`) y opcionalmente `WEB_PASSWORD` si quieres proteger la web con usuario/contraseña.
+Rellena `TELEGRAM_BOT_TOKEN`, `ALLOWED_USER_ID`, `BUDGET_EUR`, `WEB_PORT` (por defecto `8080`) y opcionalmente `WEB_PASSWORD`.
+
+Para activar el **reconocimiento por foto y el traductor IA**, configura al menos una de estas opciones en `.env`:
+- **Opción A — Gemini API (gratis en [Google AI Studio](https://aistudio.google.com/apikey)):**
+  ```env
+  AI_PROVIDER=auto
+  GEMINI_API_KEY=AQ...tu_clave...
+  GEMINI_MODEL=gemini-2.5-flash
+  ```
+- **Opción B — IA Local con Ollama (sin cuotas ni dependencias externas):**
+  ```env
+  AI_PROVIDER=ollama        # o 'auto' para usarlo como respaldo de Gemini
+  OLLAMA_URL=http://ollama:11434
+  OLLAMA_VISION_MODEL=qwen2.5vl:3b
+  OLLAMA_TEXT_MODEL=qwen2.5:3b
+  ```
+  *(Si ejecutas Ollama en otro PC de tu red en lugar de en la Raspberry Pi, pon `OLLAMA_URL=http://<IP-DEL-PC>:11434`).*
 
 ### 4. Construir y levantar los servicios
+Despliegue estándar (Bot + Web, usando Gemini o un Ollama externo):
 ```bash
-docker-compose up -d --build
+docker compose up -d --build
+```
+
+Despliegue incluyendo **Ollama local en Docker** en la propia Raspberry Pi:
+```bash
+docker compose --profile local-ai up -d --build
+docker exec -it bakuboy-ollama ollama pull qwen2.5vl:3b
+docker exec -it bakuboy-ollama ollama pull qwen2.5:3b
 ```
 
 ### 5. Verificar funcionamiento
 ```bash
-docker-compose ps
-docker-compose logs -f
+docker compose ps
+docker compose logs -f
 ```
 - **Telegram:** envía `/start` a tu bot.
 - **Web Dashboard:** abre `http://<IP-DE-TU-RASPBERRY>:8080` en el navegador (o usa **Tailscale** para acceder de forma segura desde Japón sin abrir puertos).
@@ -139,11 +174,11 @@ docker-compose logs -f
 ---
 
 ## Mantenimiento
-- **Reiniciar:** `docker-compose restart`
+- **Reiniciar:** `docker compose restart`
 - **Actualizar desde GitHub:**
   ```bash
   cd BakuBoy-Sensei
   git pull
-  docker-compose up -d --build
+  docker compose up -d --build
   ```
 - **Backup / Restore:** desde los botones de la web (**Backup (.db)** / **Restaurar (.db)**), con `/backup` en Telegram o copiando `data/hunter.db`.

@@ -39,3 +39,18 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: bakuboy-ollama
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    volumes:
+      - ./ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

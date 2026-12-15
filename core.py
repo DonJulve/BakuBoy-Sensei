@@ -33,6 +33,10 @@ BUDGET_EUR = float(os.getenv("BUDGET_EUR", "1000"))
 WEB_PASSWORD = os.getenv("WEB_PASSWORD", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+AI_PROVIDER = os.getenv("AI_PROVIDER", "auto").strip().lower()  # auto | gemini | ollama
+OLLAMA_URL = os.getenv("OLLAMA_URL", "").strip().rstrip("/")
+OLLAMA_VISION_MODEL = os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl:3b")
+OLLAMA_TEXT_MODEL = os.getenv("OLLAMA_TEXT_MODEL", "qwen2.5:3b")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
@@ -925,7 +929,10 @@ async def _call_gemini_json(
             raise
 
     async def _discover_models(client: httpx.AsyncClient) -> list[str]:
-        excluded = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image-generation")
+        excluded = (
+            "embedding", "aqa", "imagen", "veo", "tts", "audio", "live",
+            "robotics", "computer-use", "image-generation", "flash-image", "-image",
+        )
         try:
             r = await client.get(
                 "https://generativelanguage.googleapis.com/v1beta/models",
@@ -967,8 +974,8 @@ async def _call_gemini_json(
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
                 resp = await client.post(url, headers=headers, json=_build_body(use_search))
-                if use_search and resp.status_code == 400:
-                    # Respaldo si este modelo concreto no soporta google_search
+                if use_search and resp.status_code in (400, 429):
+                    # Respaldo si el modelo no soporta google_search o agota cuota de búsqueda
                     resp = await client.post(url, headers=headers, json=_build_body(False))
             except httpx.TimeoutException:
                 last_err = f"Timeout (>20s) esperando respuesta de {model}"
@@ -1000,6 +1007,76 @@ async def _call_gemini_json(
     raise RuntimeError(last_err or "No se encontró ningún modelo Gemini disponible en este momento.")
 
 
+async def _call_ollama_json(
+    prompt: str, image_bytes: Optional[bytes] = None, temperature: float = 0.2
+) -> dict[str, Any]:
+    """Llama a una instancia local de Ollama (/api/chat) en formato JSON."""
+    if not OLLAMA_URL:
+        raise RuntimeError("OLLAMA_URL no configurada")
+
+    model = OLLAMA_VISION_MODEL if image_bytes is not None else OLLAMA_TEXT_MODEL
+    msg: dict[str, Any] = {"role": "user", "content": prompt}
+    if image_bytes is not None:
+        msg["images"] = [base64.b64encode(image_bytes).decode("ascii")]
+
+    body = {
+        "model": model,
+        "messages": [msg],
+        "format": "json",
+        "stream": False,
+        "options": {"temperature": temperature},
+    }
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.post(f"{OLLAMA_URL}/api/chat", json=body)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Error Ollama ({resp.status_code}) con {model}: {resp.text[:220]}")
+        payload = resp.json()
+
+    raw_text = str(payload.get("message", {}).get("content", "")).strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw_text, re.DOTALL)
+        if not m:
+            raise
+        parsed = json.loads(m.group(0))
+    if isinstance(parsed, dict):
+        parsed["model_used"] = f"ollama/{model}"
+        parsed.setdefault("sources", [])
+    return parsed
+
+
+async def _call_ai_json(
+    prompt: str,
+    image_bytes: Optional[bytes] = None,
+    mime_type: str = "image/jpeg",
+    temperature: float = 0.2,
+    use_search: bool = False,
+) -> dict[str, Any]:
+    """Enruta entre Gemini y Ollama local según AI_PROVIDER (auto | gemini | ollama)."""
+    if AI_PROVIDER == "ollama":
+        return await _call_ollama_json(prompt, image_bytes=image_bytes, temperature=temperature)
+
+    parts: list[dict[str, Any]] = [{"text": prompt}]
+    if image_bytes is not None:
+        parts.append({"inline_data": {"mime_type": mime_type, "data": base64.b64encode(image_bytes).decode("ascii")}})
+
+    if AI_PROVIDER == "gemini" or not OLLAMA_URL:
+        return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
+
+    # Modo 'auto': intenta Gemini si hay clave y hace fallback automático a Ollama local
+    if GEMINI_API_KEY:
+        try:
+            return await _call_gemini_json(parts, temperature=temperature, use_search=use_search)
+        except Exception as exc:
+            logger.warning("Gemini falló (%s). Usando respaldo local Ollama (%s).", exc, OLLAMA_URL)
+
+    return await _call_ollama_json(prompt, image_bytes=image_bytes, temperature=temperature)
+
+
 async def identify_product_from_image(
     image_bytes: bytes, mime_type: str = "image/jpeg", user_hint: str = ""
 ) -> dict[str, Any]:
@@ -1007,7 +1084,6 @@ async def identify_product_from_image(
     Identifica un artículo de coleccionismo (Bakugan/BakuTech/Nintendo/etc.)
     y estima su rango de precio medio en tiendas japonesas online.
     """
-    b64_data = base64.b64encode(image_bytes).decode("ascii")
     hint_line = f"\nNota del usuario: {user_hint}" if user_hint else ""
     prompt = (
         "Eres un experto en coleccionismo japonés (Bakugan Battle Brawlers, New Vestroia, "
@@ -1029,11 +1105,7 @@ async def identify_product_from_image(
         '- "details": explicación breve en español (atributo/color, rasgo clave o texto leído).'
         f"{hint_line}"
     )
-    parts = [
-        {"text": prompt},
-        {"inline_data": {"mime_type": mime_type, "data": b64_data}},
-    ]
-    return await _call_gemini_json(parts, temperature=0.2, use_search=True)
+    return await _call_ai_json(prompt, image_bytes=image_bytes, mime_type=mime_type, temperature=0.2, use_search=True)
 
 
 async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
@@ -1062,7 +1134,7 @@ async def translate_es_ja(text: str, direction: str = "auto") -> dict[str, Any]:
         '- "note": nota muy breve en español si ayuda (o cadena vacía).\n\n'
         f"Texto a traducir:\n{text.strip()}"
     )
-    return await _call_gemini_json([{"text": prompt}], temperature=0.2)
+    return await _call_ai_json(prompt, temperature=0.2, use_search=False)
 
 
 async def notify_telegram(text: str) -> bool:

@@ -38,6 +38,7 @@ from core import (
     DB_PATH,
     GEMINI_API_KEY,
     JST,
+    OLLAMA_URL,
     RECEIPTS_DIR,
     STORES_PATH,
     TAX_FREE_MIN_JPY,
@@ -1344,8 +1345,8 @@ async def cmd_translate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
-    if not GEMINI_API_KEY:
-        await update.message.reply_text("Configura `GEMINI_API_KEY` en `.env` para usar el traductor.", parse_mode=ParseMode.MARKDOWN)
+    if not GEMINI_API_KEY and not OLLAMA_URL:
+        await update.message.reply_text("Configura `GEMINI_API_KEY` o `OLLAMA_URL` en `.env` para usar el traductor.", parse_mode=ParseMode.MARKDOWN)
         return
 
     text = " ".join(context.args).strip()
@@ -1441,9 +1442,9 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await handle_receipt_photo(update, context)
         return
 
-    if not GEMINI_API_KEY:
+    if not GEMINI_API_KEY and not OLLAMA_URL:
         await update.message.reply_text(
-            "Para reconocer productos por foto necesito `GEMINI_API_KEY` en `.env` (gratuita en Google AI Studio).\n"
+            "Para reconocer productos por foto necesito `GEMINI_API_KEY` o `OLLAMA_URL` en `.env`.\n"
             "Si querías guardar esta foto como ticket de compra, envíala escribiendo `ticket` en el comentario.",
             parse_mode=ParseMode.MARKDOWN,
         )

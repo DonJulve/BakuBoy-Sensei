@@ -1,8 +1,9 @@
 # Variables de entorno y secretos (NUNCA subir a Git)
 .env
 
-# Base de datos SQLite y archivos temporales WAL
+# Base de datos SQLite, archivos temporales WAL y modelos locales Ollama
 data/
+ollama_data/
 *.db
 *.db-wal
 *.db-shm
