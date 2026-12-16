@@ -1,58 +1,72 @@
 [
   {
     "start_date": "2026-12-16",
+    "end_date": "2026-12-16",
+    "city": "Madrid",
+    "label": "Salida Zaragoza -> Madrid (Hotel Barajas)",
+    "notes": "Tren OUIGO Zaragoza -> Madrid (20:59) y noche en Hotel Barajas. Revisa pasaporte, Visit Japan Web, eSIM y tarjetas."
+  },
+  {
+    "start_date": "2026-12-17",
     "end_date": "2026-12-17",
-    "city": "Osaka",
-    "label": "Llegada a Japón / Osaka",
-    "notes": "Aterrizaje y primeros paseos. Recuerda llevar siempre el pasaporte encima para Tax-Free."
+    "city": "En vuelo",
+    "label": "Vuelo Madrid -> Osaka (12:20)",
+    "notes": "Vuelo hacia Osaka (Kansai). Descansa en el avión y ajusta el reloj a hora JST (+8h respecto a España)."
   },
   {
     "start_date": "2026-12-18",
+    "end_date": "2026-12-18",
+    "city": "Osaka",
+    "label": "Osaka — Suzuran Tengachaya",
+    "notes": "Llegada a Osaka (Suzuran Tengachaya). Día fuerte de caza en Den Den Town (Nipponbashi) y Nintendo OSAKA. Lleva pasaporte para Tax-Free."
+  },
+  {
+    "start_date": "2026-12-19",
     "end_date": "2026-12-19",
     "city": "Osaka",
-    "label": "Osaka (Namba / Nipponbashi / Umeda)",
-    "notes": "Días fuertes de caza en Den Den Town (Nipponbashi) y Nintendo OSAKA."
+    "label": "Osaka + Excursión a Himeji — Suzuran Tengachaya",
+    "notes": "Excursión a Himeji y tarde/noche en Osaka (Namba / Nipponbashi)."
   },
   {
     "start_date": "2026-12-20",
     "end_date": "2026-12-22",
     "city": "Kioto",
-    "label": "Kioto y Uji",
-    "notes": "Visita a Nintendo KYOTO, Museo Nintendo en Uji (revisa horario/entrada) y tiendas de Kawaramachi/Teramachi."
+    "label": "Kioto — Loisir Hotel Classic Garden Sanjo",
+    "notes": "Base en Kioto (21 dic: Free Tour Gion). Visita a Nintendo KYOTO, Museo Nintendo en Uji (cierra martes 22) y tiendas de Kawaramachi/Teramachi."
   },
   {
     "start_date": "2026-12-23",
     "end_date": "2026-12-24",
     "city": "Kanazawa",
-    "label": "Kanazawa",
-    "notes": "Oportunidad de oro en Hard Off / Hobby Off locales: suele haber menos turistas y mejores precios en BakuTech."
+    "label": "Kanazawa — Onyado Nono Kanazawa",
+    "notes": "23 dic: Tren Kioto -> Kanazawa. 24 dic: Nochebuena en Kanazawa. Oportunidad de oro en Hard Off / Hobby Off locales con menos turistas."
   },
   {
     "start_date": "2026-12-25",
     "end_date": "2026-12-25",
     "city": "Nagano",
-    "label": "Nagano",
-    "notes": "Revisa el Hard Off / Book Off local antes de subir a la zona de onsen."
+    "label": "Nagano (Navidad) — APA Hotel Nagano",
+    "notes": "Tren Kanazawa -> Nagano. Revisa el Hard Off / Book Off local antes de subir a la zona de onsen."
   },
   {
     "start_date": "2026-12-26",
     "end_date": "2026-12-27",
     "city": "Kusatsu",
-    "label": "Kusatsu Onsen",
-    "notes": "Días de descanso y onsen en Gunma. Sin tiendas de coleccionismo principales en ruta: ¡disfruta del baño termal!"
+    "label": "Kusatsu Onsen — Osakaya Ryokan",
+    "notes": "26 dic: Tren Nagano -> Karuizawa -> Kusatsu. Días de descanso y onsen en Osakaya Ryokan."
   },
   {
     "start_date": "2026-12-28",
     "end_date": "2026-12-30",
     "city": "Tokio",
-    "label": "Tokio (Akihabara / Nakano / Shibuya)",
-    "notes": "Recta final de compras en Akihabara, Nakano Broadway y Nintendo TOKYO."
+    "label": "Tokio — APA Hotel Ryogoku Ekimae Tower",
+    "notes": "28 dic: Tren Naganohara-Kusatsuguchi -> Tokio. Ryogoku está a 2 paradas de Akihabara. Recta final en Akihabara, Nakano Broadway y Nintendo TOKYO."
   },
   {
     "start_date": "2026-12-31",
     "end_date": "2027-01-02",
     "city": "Tokio",
-    "label": "Tokio Año Nuevo",
-    "notes": "Periodo de Fin de Año y Año Nuevo (年末年始): muchas tiendas cierran o reducen horarios."
+    "label": "Tokio Año Nuevo — APA Hotel Ryogoku Ekimae Tower",
+    "notes": "31 dic: Nochevieja (Cena Seafood). 1-2 ene: Año Nuevo (年末年始), muchas tiendas cierran o reducen horarios. Recuerda reembolso Tax-Free en el aeropuerto al volver."
   }
 ]
