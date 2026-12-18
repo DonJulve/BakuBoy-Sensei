@@ -23,14 +23,14 @@ Está optimizado para ejecutarse 24/7 en una **Raspberry Pi 5 (ARM64)** mediante
    - Control de gasto acumulado, **desglose por categoría** (`BakuTech`, `Bakugan`, `Nintendo`, `Otros`) y presupuesto restante (`BUDGET_EUR`).
 
 3. **Geofencing, Tiendas Visitadas y Notas**
-   - Al enviar tu ubicación en Telegram, calcula con **Haversine** las **3 tiendas más cercanas** con distancia, horario y enlace directo a **Google Maps**.
+   - Al enviar tu ubicación (o **ubicación en tiempo real**, que actualiza el mismo mensaje automáticamente mientras caminas), calcula con **Haversine** las **3 tiendas más cercanas priorizando las NO visitadas**, con distancia, horario y enlace directo a **Google Maps**.
    - `/tiendas [ciudad]` y `/visitada <nombre>` (además de botones inline) para marcar/desmarcar tiendas visitadas, sincronizado con la web.
    - `/japones` con glosario de etiquetas de segunda mano (*未開封*, *完品*, *箱説あり*, *ジャンク*, *免税*, etc.).
 
 4. **Alertas Proactivas y Resiliencia DevOps**
-   - Resumen automático diario a las **08:00 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, recordatorio de pasaporte/*Visit Japan Web* para Tax-Free, aviso especial del 30 dic, horarios reducidos/cierres del 31 dic al 2 ene y **recordatorio de reembolso Tax-Free en el aeropuerto** el 2 ene).
+   - Resumen automático diario del itinerario a las **07:30 JST** del **18 dic 2026 al 2 ene 2027** (ciudad, tiendas del día, recordatorio de pasaporte/*Visit Japan Web* para Tax-Free, aviso especial del 30 dic, horarios reducidos/cierres del 31 dic al 2 ene y **recordatorio de reembolso Tax-Free en el aeropuerto** el 2 ene).
    - Aviso de cierre a las **19:00 JST** (1 hora antes del cierre habitual de tiendas).
-   - Balance automático del día a las **22:00 JST** (y bajo demanda con `/resumen`) con compras del día, desglose por categoría y presupuesto restante.
+   - Balance automático del día a las **00:00 JST** (medianoche, resumiendo el día recién terminado; y bajo demanda con `/resumen`) con compras del día, desglose por categoría y presupuesto restante.
    - Alertas automáticas de presupuesto bajo (< 20% restante) y recordatorios puntuales bajo demanda (`/recordatorio`).
    - **Aviso de arranque:** notifica por Telegram si la Raspberry Pi se reinicia.
    - **Auto-backup SQLite:** envía `hunter.db` por Telegram cada 2 días a las 23:30 JST (y bajo demanda con `/backup`).

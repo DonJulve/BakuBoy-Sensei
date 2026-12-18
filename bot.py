@@ -24,6 +24,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -218,10 +219,10 @@ async def build_price_reply_and_keyboard(
 
 
 # ---------------------------------------------------------------------------
-# Jobs de APScheduler (Alertas 08:00 JST + Auto-Backup SQLite)
+# Jobs de APScheduler (Alertas 07:30 JST, Balance 00:00 JST + Auto-Backup SQLite)
 # ---------------------------------------------------------------------------
 async def daily_morning_alert(app: Application) -> None:
-    """Envía el resumen diario a las 08:00 JST del 18 dic al 2 ene."""
+    """Envía el resumen diario a las 07:30 JST del 18 dic al 2 ene."""
     today_jst = datetime.now(JST).date()
     if not (date(2026, 12, 18) <= today_jst <= date(2027, 1, 2)):
         return
@@ -236,29 +237,29 @@ async def daily_morning_alert(app: Application) -> None:
             parse_mode=ParseMode.MARKDOWN,
             disable_web_page_preview=True,
         )
-        logger.info("Alerta diaria 08:00 JST enviada (%s).", today_jst)
+        logger.info("Alerta diaria 07:30 JST enviada (%s).", today_jst)
     except Exception as exc:
         logger.error("Error enviando alerta diaria: %s", exc)
 
 
 async def daily_evening_summary(app: Application) -> None:
-    """Envía el balance del día a las 22:00 JST del 16 dic al 2 ene."""
-    today_jst = datetime.now(JST).date()
-    if not (date(2026, 12, 16) <= today_jst <= date(2027, 1, 2)):
+    """Envía el balance del día recién terminado a las 00:00 JST (del 16 dic al 2 ene)."""
+    target_date = datetime.now(JST).date() - timedelta(days=1)
+    if not (date(2026, 12, 16) <= target_date <= date(2027, 1, 2)):
         return
     if not ALLOWED_USER_ID:
         return
 
-    text = build_balance_summary(today_jst)
+    text = build_balance_summary(target_date)
     try:
         await app.bot.send_message(
             chat_id=ALLOWED_USER_ID,
             text=text,
             parse_mode=ParseMode.MARKDOWN,
         )
-        logger.info("Resumen nocturno 22:00 JST enviado (%s).", today_jst)
+        logger.info("Balance de medianoche 00:00 JST enviado (día %s).", target_date)
     except Exception as exc:
-        logger.error("Error enviando resumen nocturno: %s", exc)
+        logger.error("Error enviando balance de medianoche: %s", exc)
 
 
 async def daily_closing_reminder(app: Application) -> None:
@@ -1380,27 +1381,40 @@ async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 @restricted
 async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Calcula las 3 tiendas más cercanas usando Haversine al recibir ubicación."""
-    loc = update.message.location
-    if not loc:
+    """
+    Calcula las 3 tiendas más cercanas usando Haversine priorizando NO visitadas.
+    Soporta ubicación puntual y ubicación en tiempo real (editando el mensaje al moverse).
+    """
+    msg = update.effective_message
+    if not msg or not msg.location:
         return
+    loc = msg.location
 
     stores = load_json_file(STORES_PATH)
     if not stores:
-        await update.message.reply_text("No se encontraron tiendas en `stores.json`.")
+        if update.message:
+            await msg.reply_text("No se encontraron tiendas en `stores.json`.")
         return
 
+    now_jst = datetime.now(JST)
+    today_jst = now_jst.date()
+    visited = get_visited_stores()
+
+    # Priorizar tiendas NO visitadas primero y luego por distancia más cercana
     ranked = sorted(
         (
             (haversine_km(loc.latitude, loc.longitude, s["lat"], s["lon"]), idx, s)
             for idx, s in enumerate(stores)
         ),
-        key=lambda x: x[0],
+        key=lambda x: (x[2]["name"] in visited, x[0]),
     )[:3]
 
-    today_jst = datetime.now(JST).date()
-    visited = get_visited_stores()
-    lines = [f"*Las 3 tiendas más cercanas a tu ubicación ({today_jst.strftime('%d/%m')}):*"]
+    is_live_update = update.edited_message is not None
+    header = f"*Las 3 tiendas más cercanas (prioridad no visitadas · {today_jst.strftime('%d/%m')}):*"
+    if is_live_update or getattr(loc, "live_period", None):
+        header += f"\n_Ubicación en tiempo real — actualizado {now_jst.strftime('%H:%M:%S JST')}_"
+
+    lines = [header]
     for pos, (dist_km, _, store) in enumerate(ranked, start=1):
         is_open, status_label = get_store_status_for_date(store, today_jst)
         tag = "[ABIERTA]" if is_open else "[CERRADA]"
@@ -1415,14 +1429,34 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             f"   _{store.get('notes', '')}_"
         )
 
-    await update.message.reply_text(
-        "\n".join(lines),
+    text_out = "\n".join(lines)
+    markup = _build_store_visit_keyboard([idx for _, idx, _ in ranked], stores, visited)
+    live_map = context.chat_data.setdefault("live_loc_replies", {})
+
+    if is_live_update and msg.message_id in live_map:
+        reply_msg_id = live_map[msg.message_id]
+        try:
+            await context.bot.edit_message_text(
+                chat_id=msg.chat_id,
+                message_id=reply_msg_id,
+                text=text_out,
+                parse_mode=ParseMode.MARKDOWN,
+                disable_web_page_preview=True,
+                reply_markup=markup,
+            )
+            return
+        except BadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return
+            logger.debug("No se pudo editar mensaje de ubicación en vivo: %s", exc)
+
+    sent = await msg.reply_text(
+        text_out,
         parse_mode=ParseMode.MARKDOWN,
         disable_web_page_preview=True,
-        reply_markup=_build_store_visit_keyboard(
-            [idx for _, idx, _ in ranked], stores, visited
-        ),
+        reply_markup=markup,
     )
+    live_map[msg.message_id] = sent.message_id
 
 
 @restricted
@@ -1708,7 +1742,7 @@ async def post_init(application: Application) -> None:
 
     scheduler.add_job(
         daily_morning_alert,
-        trigger=CronTrigger(hour=8, minute=0, timezone=JST),
+        trigger=CronTrigger(hour=7, minute=30, timezone=JST),
         args=[application],
         id="daily_morning_alert",
         replace_existing=True,
@@ -1716,7 +1750,7 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         daily_evening_summary,
-        trigger=CronTrigger(hour=22, minute=0, timezone=JST),
+        trigger=CronTrigger(hour=0, minute=0, timezone=JST),
         args=[application],
         id="daily_evening_summary",
         replace_existing=True,
@@ -1739,7 +1773,7 @@ async def post_init(application: Application) -> None:
         misfire_grace_time=3600,
     )
     scheduler.start()
-    logger.info("APScheduler iniciado en %s (08:00 y 22:00 JST, backup cada 2 días).", JST)
+    logger.info("APScheduler iniciado en %s (itinerario 07:30, cierre 19:00, balance 00:00 JST).", JST)
 
     if ALLOWED_USER_ID:
         try:
