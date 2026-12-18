@@ -215,12 +215,13 @@ async def api_dashboard():
             ).fetchall()
         ]
 
-    today_jst = datetime.now(JST).date()
+    now_jst = datetime.now(JST)
+    today_jst = now_jst.date()
     visited = get_visited_stores()
     store_notes = get_store_notes()
     stores = load_json_file(STORES_PATH)
     for s in stores:
-        is_open, status_label = get_store_status_for_date(s, today_jst)
+        is_open, status_label = get_store_status_for_date(s, today_jst, now_jst=now_jst)
         s["is_open_today"] = is_open
         s["status_today"] = status_label
         s["visited"] = s["name"] in visited

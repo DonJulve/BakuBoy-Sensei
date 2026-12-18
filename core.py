@@ -698,24 +698,44 @@ def load_json_file(path: Path) -> list[dict[str, Any]]:
         return []
 
 
-def get_store_status_for_date(store: dict[str, Any], target_date: date) -> tuple[bool, str]:
+def get_store_status_for_date(
+    store: dict[str, Any], target_date: date, now_jst: Optional[datetime] = None
+) -> tuple[bool, str]:
     """
     Comprueba si una tienda abre en target_date usando special_closures y closed_weekdays.
+    Si se pasa now_jst (hora actual en Japón), también comprueba si está abierta en esa hora exacta.
     Devuelve (is_open, status_text).
     """
     iso = target_date.isoformat()
     special = store.get("special_closures", {})
+    hours_str = str(store.get("hours", "Horario habitual")).strip()
+
     if iso in special:
         val = str(special[iso]).strip()
         if val.lower() == "closed":
-            return False, "CERRADA (festivo / cierre especial)"
-        return True, f"ABIERTA ({val})"
+            return False, "CERRADA hoy (festivo / cierre especial)"
+        hours_str = val
+    elif target_date.weekday() in store.get("closed_weekdays", []):
+        return False, "CERRADA hoy (día de descanso semanal)"
 
-    closed_days = store.get("closed_weekdays", [])
-    if target_date.weekday() in closed_days:
-        return False, "CERRADA (día de descanso semanal)"
+    if now_jst is not None and now_jst.date() == target_date:
+        m = re.search(r"(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})", hours_str)
+        if m:
+            open_min = int(m.group(1)) * 60 + int(m.group(2))
+            close_min = int(m.group(3)) * 60 + int(m.group(4))
+            cur_min = now_jst.hour * 60 + now_jst.minute
+            open_txt = f"{int(m.group(1)):02d}:{int(m.group(2)):02d}"
+            close_txt = f"{int(m.group(3)):02d}:{int(m.group(4)):02d}"
+            if cur_min < open_min:
+                return False, f"CERRADA ahora (abre a las {open_txt} JST · {hours_str})"
+            if cur_min >= close_min:
+                return False, f"CERRADA ahora (cerró a las {close_txt} JST · {hours_str})"
+            mins_left = close_min - cur_min
+            if mins_left <= 45:
+                return True, f"ABIERTA — cierra en {mins_left} min ({hours_str})"
+            return True, f"ABIERTA ahora ({hours_str})"
 
-    return True, f"ABIERTA ({store.get('hours', 'Horario habitual')})"
+    return True, f"ABRE hoy ({hours_str})"
 
 
 def build_daily_summary(target_date: date) -> str:

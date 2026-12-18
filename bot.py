@@ -961,11 +961,12 @@ async def cmd_stores(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         )
         return
 
-    today_jst = datetime.now(JST).date()
+    now_jst = datetime.now(JST)
+    today_jst = now_jst.date()
     visited = get_visited_stores()
-    lines = [f"*Tiendas en {matched_pairs[0][1]['city']} ({today_jst.strftime('%d/%m')}):*"]
+    lines = [f"*Tiendas en {matched_pairs[0][1]['city']} ({now_jst.strftime('%d/%m %H:%M JST')}):*"]
     for _, s in matched_pairs:
-        is_open, status_label = get_store_status_for_date(s, today_jst)
+        is_open, status_label = get_store_status_for_date(s, today_jst, now_jst=now_jst)
         tag = "[ABIERTA]" if is_open else "[CERRADA]"
         if s["name"] in visited:
             tag += " [VISITADA]"
@@ -1416,7 +1417,7 @@ async def handle_location(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     lines = [header]
     for pos, (dist_km, _, store) in enumerate(ranked, start=1):
-        is_open, status_label = get_store_status_for_date(store, today_jst)
+        is_open, status_label = get_store_status_for_date(store, today_jst, now_jst=now_jst)
         tag = "[ABIERTA]" if is_open else "[CERRADA]"
         if store["name"] in visited:
             tag += " [VISITADA]"
